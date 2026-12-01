@@ -153,6 +153,17 @@ der relativen Höhen.
 pdal info --schema build/results/hag-dem-solothurn-urban.las --readers.las.use_eb_vlr=true
 ```
 
+[`filters.hag_tin`](docs/architecture.md#höhe-über-grund-aus-bodenpunkten)
+berechnet die Höhe über Grund am Punkt-XY aus einem gemeinsamen Netz
+der Bodenpunkte. Das Beispiel exportiert Riedholzer Vegetationspunkte
+mit HAG als LAS Extra Bytes. Ein Kantenlimit von 5 m kennzeichnet
+fehlende Stützung mit `-9999`.
+
+```sh
+./gradlew downloadTestData -Ptile=2019-riedholz
+"$cli" pipeline examples/hag-tin-riedholz.json --laz-workers 4 --metadata build/results/riedholz-hag-tin.json
+```
+
 Das [Kronenhöhenmodell](examples/chm-solothurn-forest.json) nutzt das
 vollständige Wald-DTM oben und rastert `HeightAboveGround`.
 Das GeoTIFF enthält die maximale Höhe und die Punktzahl je 0,5-m-Zelle

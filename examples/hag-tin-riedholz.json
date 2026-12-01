@@ -1,0 +1,21 @@
+{
+  "pipeline": [
+    {"type": "readers.las", "filename": ".cache/test-data/so-2019-riedholz.laz"},
+    {
+      "type": "filters.expression",
+      "expression": "X >= 2610085 && X < 2610335 && Y >= 1232515 && Y < 1232765 && Withheld == 0"
+    },
+    {"type": "filters.hag_tin", "max_triangle_edge_length": 5, "nodata_hag": -9999},
+    {
+      "type": "filters.expression",
+      "expression": "X >= 2610110 && X < 2610310 && Y >= 1232540 && Y < 1232740 && Classification >= 3 && Classification <= 5"
+    },
+    {
+      "type": "writers.las",
+      "filename": "build/results/riedholz-hag-tin.las",
+      "forward": "all",
+      "extra_dims": "HeightAboveGround=double",
+      "compression": false
+    }
+  ]
+}

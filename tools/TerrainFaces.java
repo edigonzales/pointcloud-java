@@ -19,7 +19,7 @@ final class TerrainFaces {
                 Double.POSITIVE_INFINITY, GeoTiffOutput.NODATA, false);
         try (var source = Pipeline.openSequential(input, 65_536);
              var output = new GeoTiffOutput(input, input.resolveSibling("diagnostic.tif"), true,
-                     source.header(), source.channel())) {
+                     source.header(), source.data())) {
             var terrain = new TerrainWriter(output, grid, source.header());
             for (var batch = source.reader().readBatch(); batch != null; batch = source.reader().readBatch()) {
                 for (int p = 0; p < batch.size(); p++) {

@@ -140,7 +140,7 @@ class GroundGridTest {
         String config = config(temp.resolve("missing.las"), target, "", 2, 2,
                 ",\"dimension\":\"HeightAboveGround\"" + options);
         var error = assertThrows(IllegalArgumentException.class, () -> Pipeline.parse(new StringReader(config)));
-        assertEquals("Stage 2 (writers.raster): HeightAboveGround requires a preceding filters.hag_dem stage",
+        assertEquals("Stage 2 (writers.raster): HeightAboveGround requires a preceding filters.hag_dem or filters.hag_tin stage",
                 error.getMessage());
         assertFalse(Files.exists(target));
     }

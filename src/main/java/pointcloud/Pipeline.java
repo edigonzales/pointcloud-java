@@ -38,13 +38,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 /** A linear PDAL-subset pipeline. Execution state is created afresh for each run. */
 public final class Pipeline {
-    private static final String HAG_FILTER = "filters.hag_dem";
+    private static final String HAG_DEM = "filters.hag_dem";
+    private static final String HAG_TIN = "filters.hag_tin";
+    private static final String HAG_REQUIRED = " requires a preceding " + HAG_DEM + " or " + HAG_TIN + " stage";
     private static final String RASTER_WRITER = "writers.raster";
     private static final String DTM_WRITER = "writers.dtm";
     private static final int MAX_HEIGHT_THRESHOLDS = 8;
@@ -54,7 +57,8 @@ public final class Pipeline {
     public record Result(long pointsRead, long pointsSelected, long pointsWritten,
                          List<StageStatistics> statistics,
                          @JsonAdapter(value = OmitNull.class, nullSafe = false) Long pointsBinned,
-                         @JsonAdapter(value = OmitNull.class, nullSafe = false) TerrainStatistics dtm) {
+                         @JsonAdapter(value = OmitNull.class, nullSafe = false) TerrainStatistics dtm,
+                         @JsonAdapter(value = OmitNull.class, nullSafe = false) HagTinStatistics hagTin) {
         public Result(long pointsRead, long pointsSelected, long pointsWritten, List<StageStatistics> statistics) {
             this(pointsRead, pointsSelected, pointsWritten, statistics, null);
         }
@@ -63,7 +67,14 @@ public final class Pipeline {
                       List<StageStatistics> statistics, Long pointsBinned) {
             this(pointsRead, pointsSelected, pointsWritten, statistics, pointsBinned, null);
         }
+
+        public Result(long pointsRead, long pointsSelected, long pointsWritten,
+                      List<StageStatistics> statistics, Long pointsBinned, TerrainStatistics dtm) {
+            this(pointsRead, pointsSelected, pointsWritten, statistics, pointsBinned, dtm, null);
+        }
     }
+
+    public record HagTinStatistics(int groundPoints, int uniqueGroundPoints, long pointsWithoutSupport) {}
 
     public record TerrainStatistics(int supportPoints, int cellsCovered, int cellsNoData,
                                     @JsonAdapter(value = OmitNull.class, nullSafe = false) Integer cellsFilledNearest) {
@@ -206,11 +217,11 @@ public final class Pipeline {
         for (int i = 1; i < position - 1; i++) {
             if (stages.get(i) instanceof JsonObject stage) {
                 String filter = type(stage, i + 1);
-                if (HAG_FILTER.equals(filter)) {
+                if (HAG_DEM.equals(filter) || HAG_TIN.equals(filter)) {
                     if (foundHag != null) {
-                        throw atStage(i + 1, HAG_FILTER, "only one filters.hag_dem stage is supported");
+                        throw atStage(i + 1, filter, "only one HeightAboveGround stage is supported");
                     }
-                    foundHag = parseHag(stage, i + 1);
+                    foundHag = HAG_DEM.equals(filter) ? parseHagDem(stage, i + 1) : parseHagTin(stage, i + 1);
                 } else if (VoxelSelection.TYPE.equals(filter)) {
                     if (foundVoxel != null) {
                         throw atStage(i + 1, filter, "only one " + filter + " stage is supported");
@@ -230,12 +241,15 @@ public final class Pipeline {
         }
         hag = foundHag;
         voxel = foundVoxel;
+        if (hag instanceof HagTinStage tin && voxel != null) {
+            throw atStage(tin.position(), HAG_TIN, "cannot be combined with " + VoxelSelection.TYPE);
+        }
         if (appendHeight && hag == null) {
-            throw atStage(position, type, "HeightAboveGround export requires a preceding " + HAG_FILTER + " stage");
+            throw atStage(position, type, "HeightAboveGround export" + HAG_REQUIRED);
         }
         if (rasterGrid != null && rasterGrid.dimension() == Dimension.HeightAboveGround) {
             if (hag == null) {
-                throw atStage(position, type, "HeightAboveGround requires a preceding " + HAG_FILTER + " stage");
+                throw atStage(position, type, "HeightAboveGround" + HAG_REQUIRED);
             }
             if (Double.isFinite(hag.missing())) {
                 if (rasterGrid.heightThresholds().length > 0) {
@@ -285,7 +299,7 @@ public final class Pipeline {
     }
 
     Path demInput() {
-        return hag == null ? null : hag.raster;
+        return hag instanceof HagDemStage dem ? dem.raster() : null;
     }
 
     public Result run(int batchSize, boolean overwrite) throws IOException {
@@ -373,8 +387,8 @@ public final class Pipeline {
             }
             var filter = compile(i + 2);
             if (filter.dimensions.contains(Dimension.HeightAboveGround)
-                    && (hag == null || filter.stage < hag.position)) {
-                throw atStage(filter.stage, filter.type, "HeightAboveGround requires a preceding " + HAG_FILTER + " stage");
+                    && (hag == null || filter.stage < hag.position())) {
+                throw atStage(filter.stage, filter.type, "HeightAboveGround" + HAG_REQUIRED);
             }
             filters[i] = filter;
         }
@@ -411,6 +425,9 @@ public final class Pipeline {
         if (voxel != null) {
             return runVoxel(batchSize, overwrite, inputs, resultOutput, filters, diagnostics);
         }
+        if (hag instanceof HagTinStage stage) {
+            return runHagTin(batchSize, overwrite, inputs, resultOutput, filters, diagnostics, stage);
+        }
         try (var reader = inputs.open(input, batchSize)) {
             bindFilters(filters, reader);
             return write(reader, reader.reader(), filters, 0, overwrite, resultOutput);
@@ -418,21 +435,101 @@ public final class Pipeline {
     }
 
     private void bindFilters(Filter[] filters, BatchInput reader) throws IOException {
+        validateDimensions(filters, reader.header());
+        if (hag instanceof HagDemStage dem) {
+            bindHag(filters, dem.open(reader));
+        }
+    }
+
+    private static void validateDimensions(Filter[] filters, LasHeader header) {
         for (var filter : filters) {
             if (filter == null) {
                 continue;
             }
             for (var dimension : filter.dimensions) {
-                if (!dimension.available(reader.header().pointFormat())) {
+                if (!dimension.available(header.pointFormat())) {
                     throw atStage(filter.stage, filter.type,
-                            "dimension " + dimension + " is absent from point format " + reader.header().pointFormat());
+                            "dimension " + dimension + " is absent from point format " + header.pointFormat());
                 }
             }
         }
-        if (hag != null) {
-            int index = hag.position - 2;
-            var filter = filters[index];
-            filters[index] = new Filter(filter.stage, filter.type, filter.dimensions, hag.open(reader), null);
+    }
+
+    private void bindHag(Filter[] filters, Expression.Selection selection) {
+        int index = hag.position() - 2;
+        var filter = filters[index];
+        filters[index] = new Filter(filter.stage, filter.type, filter.dimensions, selection, null);
+    }
+
+    private Filter[] preliminaryFilters(Filter[] filters, int end) {
+        var prefix = new ArrayList<Filter>(end);
+        for (int i = 0; i < end; i++) {
+            var filter = filters[i];
+            if (filter.stats == null) {
+                // The preliminary scan has its own input ordinal for each decimation.
+                prefix.add(filter.type.equals("filters.decimation") ? compile(i + 2) : filter);
+            }
+        }
+        return prefix.toArray(Filter[]::new);
+    }
+
+    private Result runHagTin(int batchSize, boolean overwrite, InputFactory inputs, ResultOutput resultOutput,
+                             Filter[] filters, Consumer<String> diagnostics, HagTinStage stage) throws IOException {
+        long start = System.nanoTime();
+        stage.checkInterrupted();
+        var stamp = inputStamp(stage::failure);
+        LasHeader header;
+        HagTin ground;
+        try (var reader = inputs.open(input, batchSize)) {
+            header = reader.header();
+            validateDimensions(filters, header);
+            var prefix = preliminaryFilters(filters, stage.position() - 2);
+            ground = new HagTin(header, stage.maxEdge());
+            for (var batch = reader.reader().readBatch(); batch != null; batch = reader.reader().readBatch()) {
+                for (int point = 0; point < batch.size(); point++) {
+                    if ((point & 4095) == 0) {
+                        stage.checkInterrupted();
+                    }
+                    if (keeps(prefix, 0, prefix.length, batch, point) && stage.isGround(batch, point)) {
+                        ground.add(batch, point);
+                    }
+                }
+            }
+            if (!reader.finished().getAsBoolean()) {
+                throw new IOException("TIN requires a complete ground point scan");
+            }
+        } catch (IOException failure) {
+            throw stage.failure(failure.getMessage(), failure);
+        }
+        try (ground) {
+            checkInputStamp(stamp, stage::failure, "height above ground calculation");
+            long groundEnd = System.nanoTime();
+            try {
+                ground.prepare();
+            } catch (IOException failure) {
+                throw stage.failure(failure.getMessage(), failure);
+            }
+            long tinEnd = System.nanoTime();
+            checkInputStamp(stamp, stage::failure, "height above ground calculation");
+            bindHag(filters, new HagTinEvaluation(stage, ground));
+            try (var reader = inputs.open(input, batchSize)) {
+                if (!reader.header().copyHeader().equals(header.copyHeader())) {
+                    throw stage.failure("input LAS header changed between scans", null);
+                }
+                var result = write(reader, reader.reader(), filters, 0, overwrite, (metadata, finish) -> {
+                    stage.checkInterrupted();
+                    if (!reader.finished().getAsBoolean()) {
+                        throw stage.failure("TIN requires a complete second scan", null);
+                    }
+                    checkInputStamp(stamp, stage::failure, "height above ground calculation");
+                    resultOutput.publish(metadata, finish);
+                });
+                if (diagnostics != null) {
+                    diagnostics.accept("HAG TIN phase times (ns): ground=" + (groundEnd - start)
+                            + " tin=" + (tinEnd - groundEnd) + " query=" + (System.nanoTime() - tinEnd));
+                }
+                return result;
+            }
         }
     }
 
@@ -442,38 +539,30 @@ public final class Pipeline {
                             Filter[] filters, Consumer<String> diagnostics) throws IOException {
         long start = System.nanoTime();
         int split = voxel.position - 2;
-        boolean prefixHag = hag != null && hag.position < voxel.position;
+        boolean prefixHag = hag != null && hag.position() < voxel.position;
         var selection = new VoxelSelection(voxel.position, voxel.cell, prefixHag);
         selection.checkInterrupted();
-        var stamp = input == null ? null : inputStamp(selection);
+        var stamp = inputStamp(selection::failure);
         LasHeader header;
         try (var reader = openVoxelInput(inputs, batchSize, selection)) {
             header = reader.header();
             bindFilters(filters, reader);
-            var prefix = new ArrayList<Filter>(split);
-            for (int i = 0; i < split; i++) {
-                var filter = filters[i];
-                if (filter.stats == null) {
-                    // The preliminary scan has its own input ordinal for each decimation.
-                    prefix.add(filter.type.equals("filters.decimation") ? compile(i + 2) : filter);
-                }
-            }
-            var boundsFilters = prefix.toArray(Filter[]::new);
+            var boundsFilters = preliminaryFilters(filters, split);
             scanVoxel(reader, selection, boundsFilters, boundsFilters.length, prefixHag, true);
         }
-        checkInputStamp(selection, stamp);
+        checkInputStamp(stamp, selection::failure, "voxel selection");
         long boundsEnd = System.nanoTime();
         try (var reader = openVoxelInput(inputs, batchSize, selection)) {
             if (!reader.header().copyHeader().equals(header.copyHeader())) {
                 throw selection.failure("input LAS header changed between scans", null);
             }
             scanVoxel(reader, selection, filters, split, prefixHag, false);
-            checkInputStamp(selection, stamp);
+            checkInputStamp(stamp, selection::failure, "voxel selection");
             var batches = selection.orderedBatches(reader.header(), batchSize);
             long selectionEnd = System.nanoTime();
             var result = write(reader, batches, filters, split + 1, overwrite, (metadata, finish) -> {
                 selection.checkInterrupted();
-                checkInputStamp(selection, stamp);
+                checkInputStamp(stamp, selection::failure, "voxel selection");
                 resultOutput.publish(metadata, finish);
             });
             if (diagnostics != null) {
@@ -492,23 +581,24 @@ public final class Pipeline {
         }
     }
 
-    private BasicFileAttributes inputStamp(VoxelSelection selection) throws IOException {
+    private BasicFileAttributes inputStamp(BiFunction<String, IOException, IOException> failure) throws IOException {
         try {
-            return Files.readAttributes(input, BasicFileAttributes.class);
+            return input == null ? null : Files.readAttributes(input, BasicFileAttributes.class);
         } catch (IOException e) {
-            throw selection.failure(e.getMessage(), e);
+            throw failure.apply(e.getMessage(), e);
         }
     }
 
-    private void checkInputStamp(VoxelSelection selection, BasicFileAttributes before) throws IOException {
+    private void checkInputStamp(BasicFileAttributes before, BiFunction<String, IOException, IOException> failure,
+                                 String operation) throws IOException {
         if (before == null) {
             // Each range of a remote scan is conditional on the session's original ETag.
             return;
         }
-        var now = inputStamp(selection);
+        var now = inputStamp(failure);
         if (before.size() != now.size() || !before.lastModifiedTime().equals(now.lastModifiedTime())
                 || !Objects.equals(before.fileKey(), now.fileKey())) {
-            throw selection.failure("input changed during voxel selection", null);
+            throw failure.apply("input changed during " + operation, null);
         }
     }
 
@@ -626,25 +716,30 @@ public final class Pipeline {
                     });
                 };
             }
-            if (hag != null && finish != null) {
+            if (hag instanceof HagDemStage && finish != null) {
                 OutputFinish publish = finish;
                 finish = () -> {
                     checkDemOutputAlias();
                     publish.finish();
                 };
             }
+            HagTinStatistics hagTin = null;
+            if (hag instanceof HagTinStage tin) {
+                var evaluation = (HagTinEvaluation) filters[tin.position() - 2].selection;
+                hagTin = evaluation.result();
+            }
             var result = new Result(reader.pointsRead().getAsLong(), selected, writer == null ? 0 : writer.pointCount(),
-                    List.copyOf(results), pointsBinned, dtm);
+                    List.copyOf(results), pointsBinned, dtm, hagTin);
             resultOutput.publish(result, finish);
             return result;
         }
     }
 
     private void checkDemOutputAlias() throws IOException {
-        if (hag != null && output != null
-                && (hag.raster.toAbsolutePath().normalize().equals(output.toAbsolutePath().normalize())
-                    || Files.exists(hag.raster) && Files.exists(output) && Files.isSameFile(hag.raster, output))) {
-            throw hag.failure("output destination aliases the input DEM: " + output, null);
+        if (hag instanceof HagDemStage dem && output != null
+                && (dem.raster().toAbsolutePath().normalize().equals(output.toAbsolutePath().normalize())
+                    || Files.exists(dem.raster()) && Files.exists(output) && Files.isSameFile(dem.raster(), output))) {
+            throw dem.failure("output destination aliases the input DEM: " + output, null);
         }
     }
 
@@ -685,8 +780,8 @@ public final class Pipeline {
         var dimensions = EnumSet.noneOf(Dimension.class);
         try {
             switch (type) {
-                case HAG_FILTER -> {
-                    // The action is bound after the input header is available for CRS checks.
+                case HAG_DEM, HAG_TIN -> {
+                    // Each source is bound to its parsed HAG stage before the point stream is processed.
                     return new Filter(position, type, dimensions, null, null);
                 }
                 case "filters.crop" -> {
@@ -745,7 +840,7 @@ public final class Pipeline {
         }
     }
 
-    private static HagStage parseHag(JsonObject stage, int position) {
+    private static HagDemStage parseHagDem(JsonObject stage, int position) {
         try {
             options(stage, "raster", "band", "zero_ground", "class", "min_clamp", "max_clamp", "nodata_hag");
             var raster = Path.of(string(stage, "raster"));
@@ -753,25 +848,74 @@ public final class Pipeline {
             if (band < 1 || band > Integer.MAX_VALUE) {
                 throw new IllegalArgumentException("band must be a positive 32-bit integer");
             }
-            long groundClass = integer(stage, "class", 2);
-            if (groundClass > 255) {
-                throw new IllegalArgumentException("class must be in [0, 255]");
-            }
+            int groundClass = groundClass(stage);
             double minimum = stage.has("min_clamp") ? number(stage, "min_clamp") : Double.NEGATIVE_INFINITY;
             double maximum = stage.has("max_clamp") ? number(stage, "max_clamp") : Double.POSITIVE_INFINITY;
             if (minimum > maximum) {
                 throw new IllegalArgumentException("min_clamp must not exceed max_clamp");
             }
             double missing = stage.has("nodata_hag") ? number(stage, "nodata_hag") : Double.NaN;
-            return new HagStage(position, raster, (int) band, bool(stage, "zero_ground", true),
-                    (int) groundClass, minimum, maximum, missing);
+            return new HagDemStage(position, raster, (int) band, bool(stage, "zero_ground", true),
+                    groundClass, minimum, maximum, missing);
         } catch (IllegalArgumentException e) {
-            throw atStage(position, HAG_FILTER, e.getMessage());
+            throw atStage(position, HAG_DEM, e.getMessage());
         }
     }
 
-    private record HagStage(int position, Path raster, int band, boolean zeroGround, int groundClass,
-                            double minimum, double maximum, double missing) {
+    private static HagTinStage parseHagTin(JsonObject stage, int position) {
+        try {
+            options(stage, "class", "max_triangle_edge_length", "nodata_hag");
+            double maxEdge = stage.has("max_triangle_edge_length") ? number(stage, "max_triangle_edge_length")
+                    : Double.POSITIVE_INFINITY;
+            if (maxEdge <= 0) {
+                throw new IllegalArgumentException("max_triangle_edge_length must be positive");
+            }
+            double missing = stage.has("nodata_hag") ? number(stage, "nodata_hag") : Double.NaN;
+            return new HagTinStage(position, groundClass(stage), maxEdge, missing);
+        } catch (IllegalArgumentException e) {
+            throw atStage(position, HAG_TIN, e.getMessage());
+        }
+    }
+
+    private static int groundClass(JsonObject stage) {
+        long groundClass = integer(stage, "class", 2);
+        if (groundClass > 255) {
+            throw new IllegalArgumentException("class must be in [0, 255]");
+        }
+        return (int) groundClass;
+    }
+
+    private sealed interface HagStage permits HagDemStage, HagTinStage {
+        int position();
+
+        String type();
+
+        double missing();
+
+        default IOException failure(String message, Throwable cause) {
+            String detail = "Stage " + position() + " (" + type() + "): " + message;
+            if (cause instanceof InterruptedIOException || Thread.currentThread().isInterrupted()) {
+                var cancelled = new InterruptedIOException(detail);
+                cancelled.initCause(cause);
+                return cancelled;
+            }
+            return new IOException(detail, cause);
+        }
+
+        default void checkInterrupted() throws InterruptedIOException {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedIOException("Stage " + position() + " (" + type() + "): processing cancelled");
+            }
+        }
+    }
+
+    private record HagDemStage(int position, Path raster, int band, boolean zeroGround, int groundClass,
+                               double minimum, double maximum, double missing) implements HagStage {
+        @Override
+        public String type() {
+            return HAG_DEM;
+        }
+
         Expression.Selection open(BatchInput input) throws IOException {
             HagDem dem;
             try {
@@ -804,15 +948,66 @@ public final class Pipeline {
                 return true;
             };
         }
+    }
 
-        IOException failure(String message, Throwable cause) {
-            return new IOException("Stage " + position + " (" + HAG_FILTER + "): " + message, cause);
+    private record HagTinStage(int position, int groundClass, double maxEdge, double missing) implements HagStage {
+        @Override
+        public String type() {
+            return HAG_TIN;
         }
 
-        void checkInterrupted() throws InterruptedIOException {
-            if (Thread.currentThread().isInterrupted()) {
-                throw new InterruptedIOException("Stage " + position + " (" + HAG_FILTER + "): processing cancelled");
+        boolean isGround(PointBatch batch, int point) {
+            return Dimension.Classification.value(batch, point) == groundClass
+                    && Dimension.Withheld.value(batch, point) == 0;
+        }
+    }
+
+    private static final class HagTinEvaluation implements Expression.Selection {
+        private final HagTinStage stage;
+        private final HagTin ground;
+        private long unsupported;
+        private int visited;
+
+        HagTinEvaluation(HagTinStage stage, HagTin ground) {
+            this.stage = stage;
+            this.ground = ground;
+        }
+
+        @Override
+        public boolean keep(PointBatch batch, int point) throws IOException {
+            if ((visited++ & 4095) == 0) {
+                stage.checkInterrupted();
             }
+            double value = 0;
+            if (!stage.isGround(batch, point)) {
+                double elevation;
+                try {
+                    elevation = ground.elevation(batch, point);
+                } catch (IOException failure) {
+                    throw stage.failure(failure.getMessage(), failure);
+                }
+                if (Double.isNaN(elevation)) {
+                    if (Double.isNaN(stage.missing())) {
+                        throw stage.failure("no ground support at XY (" + batch.x(point) + ", " + batch.y(point) + ")", null);
+                    }
+                    batch.heightAboveGround[point] = stage.missing();
+                    unsupported++;
+                    return true;
+                }
+                value = batch.z(point) - elevation;
+                if (!Double.isFinite(value)) {
+                    throw stage.failure("nonfinite height above ground at XY (" + batch.x(point) + ", " + batch.y(point) + ")", null);
+                }
+            }
+            if (value == stage.missing()) {
+                throw stage.failure("nodata_hag collides with a valid height above ground", null);
+            }
+            batch.heightAboveGround[point] = value;
+            return true;
+        }
+
+        HagTinStatistics result() {
+            return new HagTinStatistics(ground.supportPoints(), ground.uniqueSupportPoints(), unsupported);
         }
     }
 

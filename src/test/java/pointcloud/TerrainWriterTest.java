@@ -152,7 +152,7 @@ class TerrainWriterTest {
 
     @Test
     void primitiveKeysDistinguishCollisionsAndKeepEntriesAcrossResizes() {
-        var keys = new TerrainWriter.LongKeys();
+        var keys = new TinSupport.LongKeys();
         assertTrue(keys.add(0));
         assertFalse(keys.add(0));
         // All these mixed keys begin in slot 1, even after the first several resizes.

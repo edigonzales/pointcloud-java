@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -50,6 +51,10 @@ class CopcHttpTest {
     private static final String VOXEL = STATS + """
             {"type":"filters.voxelcenternearestneighbor","cell":11},
             """ + STATS;
+    private static final String HAG_TIN = STATS + """
+            {"type":"filters.hag_tin","class":0},
+            {"type":"filters.stats","dimensions":"HeightAboveGround"},
+            """;
     private static final Span HEADER = new Span(0, 589);
     // Physical chunk order in the multipage fixture. The left window skips the middle chunk.
     private static final Span LEFT_CHILD = new Span(1713, 4814);
@@ -260,8 +265,9 @@ class CopcHttpTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void voxelUsesOneVersionAcrossBothScans(boolean changed) throws Exception {
+    @CsvSource({"voxel,true", "voxel,false", "hag-tin,true", "hag-tin,false"})
+    void multiPassStageUsesOneVersionAcrossBothScans(String stage, boolean changed) throws Exception {
+        String filters = stage.equals("hag-tin") ? HAG_TIN : VOXEL;
         var attempts = new AtomicInteger();
         try (var server = new RangeServer(Files.readAllBytes(FIXTURE), (origin, exchange, request) -> {
             if (request.span().equals(LEFT_CHILD) && attempts.incrementAndGet() == 2 && changed) {
@@ -271,9 +277,9 @@ class CopcHttpTest {
             }
             return false;
         })) {
-            var output = paths("voxel");
+            var output = paths(stage);
             previousOutput(output);
-            var run = cli(server.uri().toString(), LEFT, VOXEL, output, 1, true);
+            var run = cli(server.uri().toString(), LEFT, filters, output, 1, true);
             assertEquals(2, attempts.get());
             assertPinnedRanges(server);
             if (changed) {
@@ -282,7 +288,7 @@ class CopcHttpTest {
                 assertNoStagedFiles();
             } else {
                 var baseline = paths("local");
-                assertSuccess(cli(FIXTURE.toString(), LEFT, VOXEL, baseline, 1, false));
+                assertSuccess(cli(FIXTURE.toString(), LEFT, filters, baseline, 1, false));
                 assertSuccess(run);
                 assertSameOutput(baseline, output);
             }

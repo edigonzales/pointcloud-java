@@ -106,6 +106,7 @@ Punktformat geprüft.
 | `filters.decimation` | Ganzzahlige `step` (Standard 1), `offset` (Standard 0) und exklusives `limit` (optional). Zählung ab 0 über die Eingabe dieser Stage. |
 | `filters.voxelcenternearestneighbor` | Positive, endliche XYZ-Kantenlänge `cell` (Standard 1,0) in den Koordinateneinheiten der Eingabe. [Voxel-Ausdünnung](#voxel-ausdünnung) |
 | `filters.hag_dem` | `raster` für ein lokales GeoTIFF. Erzeugt `HeightAboveGround` für nachfolgende Ausdrücke, Statistiken und Raster. [Weitere Optionen](#höhe-über-grund) |
+| `filters.hag_tin` | Gemeinsames TIN aus Bodenpunkten im selben Punktstrom. Erzeugt `HeightAboveGround` am Punkt-XY. [Optionen und Stützung](#höhe-über-grund-aus-bodenpunkten) |
 | `filters.stats` | `dimensions` als kommaseparierte Liste der verfügbaren Dimensionen. Optional `count: "Classification"`. |
 | `writers.las` | `filename` endet auf `.las`, `forward: "all"`, `compression: false` (Standard). `extra_dims: "all"` reicht die Originalrecords durch. Für den Export von `HeightAboveGround` siehe [LAS-Export](#las-export-der-höhe-über-grund). |
 | `writers.null` | Keine Optionen. Konsumiert den gefilterten Strom. |
@@ -452,10 +453,48 @@ Der [Solothurn-Workflow](../examples/hag-dem-solothurn-urban.json)
 verwendet das vollständige Stadt-DTM. Er wählt Vegetationspunkte über
 5 m und exportiert deren Originalrecords mit zusätzlicher Höhe über Grund.
 
+### Höhe über Grund aus Bodenpunkten
+
+`filters.hag_tin` berechnet `HeightAboveGround = Z − TIN(X,Y)`.
+Die Stage baut im Vorlauf ein gemeinsames Delaunay-Netz aus den
+eingehenden Bodenpunkten. Die zweite Lesung berechnet die Höhen in
+Originalreihenfolge. Vorgängige Filter bestimmen den Stützbereich.
+Zuschnitt auf den Zielausschnitt und Auswahl der Vegetation erfolgen
+nach der Stage, damit Bodenpunkte im Stützrand verfügbar bleiben.
+
+- `class` legt die Bodenklasse fest. Standard ist `2`. Nur Punkte
+  dieser Klasse mit `Withheld == 0` stützen das TIN und erhalten HAG `0`.
+- `max_triangle_edge_length` schliesst Dreiecke mit längeren Kanten
+  aus. Die Länge ist in den kartesischen XY-Einheiten der Eingabe
+  angegeben. Ohne Limit reicht die Interpolation bis zur konvexen Hülle.
+- `nodata_hag` gibt optional einen endlichen Wert für fehlende Stützung
+  an. Der Aufrufer kann diesen mit `filters.expression` gezielt auswählen
+  oder vor der Statistik entfernen. Fehlt der Ersatzwert, bricht die Stage
+  beim ersten ungestützten Punkt ab. Eine Kollision mit einem gültigen
+  HAG-Wert ergibt einen Fehler. HAG-Perzentile und HAG-Schwellenanteile im
+  Rasterwriter erfordern einen Lauf ohne `nodata_hag`.
+
+Das TIN verwendet bei identischen LAS-Roh-XY den ersten Bodenrecord.
+An gemeinsamen Kanten genügt ein zulässiges angrenzendes Dreieck. Die
+Stage unterstützt bis zu eine Million Bodenrecords vor der Deduplizierung.
+Sie benötigt mindestens drei nicht kollineare Stützpunkte. `hagTin` im
+JSON enthält `groundPoints`, `uniqueGroundPoints` und `pointsWithoutSupport`
+vor nachfolgenden Filtern. `pointsRead` zählt die Quelle einmal.
+`--diagnostics` meldet die Zeiten für Vorlauf, TIN-Aufbau und zweiten
+Durchlauf inklusive Ausgabe. Eine Pipeline mit `filters.hag_tin` kann
+keine weitere HAG-Stage und keine Voxel-Ausdünnung enthalten.
+
+Das [Riedholzer Beispiel](../examples/hag-tin-riedholz.json) schreibt
+Bodennormalisierung für Vegetationspunkte und kennzeichnet fehlende
+Stützung mit `-9999`. PDALs Vergleichsfilter `filters.hag_delaunay`
+trianguliert die nächste Umgebung jedes Abfragepunkts und kann bei
+fehlender Überdeckung die Höhe des nächsten Bodenpunkts verwenden.
+[PDAL-Quellcode 2.10.2](https://github.com/PDAL/PDAL/blob/2.10.2/filters/HagDelaunayFilter.cpp#L50-L89)
+
 ### LAS-Export der Höhe über Grund
 
 `extra_dims: "HeightAboveGround=double"` aktiviert den Export nach
-`filters.hag_dem`. `HeightAboveGround=float64` ist ein Alias. Jeder
+`filters.hag_dem` oder `filters.hag_tin`. `HeightAboveGround=float64` ist ein Alias. Jeder
 ausgewählte Record erhält acht Little-Endian-Bytes hinter seinen
 Originalbytes. Der Writer übernimmt LAS-Version, Punktformat,
 Quantisierung und Reihenfolge. Er ergänzt den Double-Deskriptor vom

@@ -2212,3 +2212,46 @@ und ein lokales Abbild der entfernten Datei.
   vier Workern in Autzen und St. Gallen XYZ schneller.
 
 [HTTPS-Abnahme und Laufzeiten](experiments.md#copc-über-https)
+
+## Höhe über Grund aus einem gemeinsamen Boden-TIN
+
+1. Dezember 2026. Basis `5125b7c`. Der Vorlauf von `filters.hag_tin`
+sammelt nur Bodenstützpunkte. Ein gemeinsames SemiVirtual-Tinfour-Netz
+und die separat gehaltenen Original-Z-Werte dienen der Abfrage im zweiten
+Durchlauf. Die Stage setzt ein Kantenlimit auf Wunsch und meldet
+fehlende Stützung. LAS-Export, Statistik und Dateiveröffentlichung
+verwenden die bestehenden Pfade.
+
+- `./gradlew clean check` und `./gradlew installDist` bestanden mit
+  Temurin 25.0.3+9 und Gradle 9.9.1. Alle 322 Produkttests bestanden
+  in 5,165 s summierter Suitezeit. Die direkten Tests prüfen unter anderem
+  gemeinsame Kanten, Float64-Z, Originalrecords, Stützlücken, unveränderte
+  Ausgaben bei Abbruch und beide HTTP-COPC-Durchläufe am selben ETag.
+- Die Speicherprobe unter `-Xmx512m` lieferte mit einer Million
+  eindeutigen Stützpunkten analytisch 2 m HAG. Der 1’000’001. Bodenrecord
+  wurde als Überschreitung erkannt. Er hatte dieselben XY wie ein
+  früherer Record. Damit liegt die Prüfung vor der Deduplizierung.
+- Die unabhängige PDAL-2.10.2-Produktsuite verglich 496’586 vollständige
+  Rohrecords bytegenau. Der SIGTERM-Test endete mit Exit 143 und
+  bereinigter Ausgabe. Auf der analytischen Ebene mit drei Stützpunkten
+  lieferten Java und PDAL HAG exakt wie vorgegeben, auch für −0,75 m.
+- Die Gemeinsamkeiten des TIN-Aufbaus liegen in `TinSupport`. Der
+  DTM-Writer behält die Wahl seines Triangulationskerns. Für die
+  Abnahme wurde der Diagnosehelfer `TerrainFaces` an die seit
+  `5125b7c` gültige Bytequelle im Batch-Reader angepasst.
+- Die bestehende DTM-Abnahme gegen PDAL bestand für Stadt und Wald.
+  Alle 86 verglichenen Dateien waren zur Basis bytegleich, darunter
+  32 Höhenraster, 16 Stützmasken und 32 Fallmetadaten.
+- Riedholz und Wald lieferten mit einem und vier Workern bytegleiche
+  Java-LAS und -JSON. Das offene TIN stützt alle Vegetationspunkte im
+  Kern. Mit 5 m Kantenlimit bleiben 30’050 beziehungsweise 11’582
+  Vegetationspunkte ohne Stützung. Auf zurückgehaltenen Bodenmessungen
+  betragen die P95-Abweichungen 3,2 und 6,6 cm. Der direkte PDAL- und
+  DTM-Vergleich sowie die 2-m-Auswertung stehen im Messbericht.
+- Alle 60 Zeitläufe hielten die erwartete Selektion und Statistik.
+  Mit vier LAZ-Workern betrugen die Wandzeitmediane in Riedholz
+  2,32 / 7,80 s und im Wald 4,46 / 25,89 s für Java / PDAL. Die
+  Runden auf vorbereiteter LAS und die getrennten Java-Phasen stehen
+  zusammen mit CPU, Spitzen-RSS und Systemlast im Messbericht.
+
+[Abnahme und Laufzeiten](experiments.md#höhe-über-grund-mit-gemeinsamem-boden-tin)

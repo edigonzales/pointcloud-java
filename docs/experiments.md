@@ -2876,3 +2876,97 @@ Die Zahlen für HTTP-Antwortkörper stammen aus der Java-Diagnostik.
 `--https-benchmark-csv <csv>` aktiviert die WAN-Runden. Für die lokale
 Kontrolle dienen `--benchmark-csv <csv>` und `--baseline-cli <cli>`.
 Die 60 WAN-Einzelmessungen stehen in `.cache/copc/http/https.csv`.
+
+## Höhe über Grund mit gemeinsamem Boden-TIN
+
+Die Prüfung verwendet Riedholz 2019 mit 25 m Stützrand und den
+Solothurner Wald 2019 mit 50 m Stützrand. Die Kerne sind je 200 × 200 m
+gross. Alle Vergleiche verwenden halboffene XY-Grenzen und `Withheld == 0`.
+Die Rohrecords der Vegetationsklassen 3–5 im Kern stimmen mit der
+Quelle überein. Java mit einem und vier LAZ-Workern liefert bytegleiche
+LAS und JSON. PDAL liest den exportierten LAS-1.2-Extra-Bytes-VLR mit
+`use_eb_vlr: true`. Auf einer analytischen Ebene lieferten Java und
+PDAL mit drei identischen Stützpunkten exakt dieselben HAG-Werte.
+
+### Stützung und die 2-m-Schwelle
+
+| Kern | Vegetationspunkte | Ungestützt offen / 5 m | HAG ≥ 2 m offen / 5 m | HAG ≥ 2 m PDAL / amtliches DTM |
+| --- | ---: | ---: | ---: | ---: |
+| Riedholz | 595’340 | 0 / 30’050 | 576’251 / 546’203 | 576’235 / 576’311 |
+| Wald | 1’905’221 | 0 / 11’582 | 1’807’077 / 1’795’506 | 1’807’059 / 1’807’392 |
+
+Das Kantenlimit lässt alle weiterhin gestützten Höhen bitgleich. Das
+JSON zählt die Stützlücken bereits im Halo. Dort findet das offene Netz
+95 beziehungsweise 278 ungestützte Punkte und mit 5 m Limit 38’128
+beziehungsweise 66’503. Die Stützpunktzahlen vor und nach Deduplizierung
+betragen 610’302 / 610’290 in Riedholz und 428’289 / 428’281 im Wald.
+
+| Kern | Vergleich mit offenem TIN | P95 der absoluten HAG-Abweichung | Unterschiedliche Zuordnung an 2 m |
+| --- | --- | ---: | ---: |
+| Riedholz | PDAL `filters.hag_delaunay` | 16,5 cm | 72 |
+| Riedholz | Amtliches DTM mit `filters.hag_dem` | 20,3 cm | 1’576 |
+| Wald | PDAL `filters.hag_delaunay` | 9,1 cm | 446 |
+| Wald | Amtliches DTM mit `filters.hag_dem` | 24,5 cm | 6’853 |
+
+Bei gemeinsam gestützten Punkten sinkt mit dem 5-m-Limit der P95 gegen
+PDAL auf 9,0 cm in Riedholz und 8,3 cm im Wald. Die Zahl der Unterschiede
+an der Schwelle bleibt auf diesen Teilmengen bei 72 und 446. Die
+Java-Ausgabe mit 5-m-Limit markiert fehlende Werte mit `-9999`.
+
+### Prüfung an zurückgehaltenen Bodenpunkten
+
+Jeder 20. gültige Bodenrecord im Kern wird als Abfragepunkt umklassiert.
+Weitere Bodenrecords an derselben XY-Position entfallen als Stützung.
+Die Residuen messen den Unterschied zwischen geschätzter Geländehöhe
+und dem gemessenen Original-Z der zurückgehaltenen Punkte.
+
+| Kern | Zurückgehalten | P95 offenes TIN | P95 PDAL | P95 amtliches DTM |
+| --- | ---: | ---: | ---: | ---: |
+| Riedholz | 19’466 | 3,2 cm | 3,3 cm | 13,8 cm |
+| Wald | 9’785 | 6,6 cm | 7,2 cm | 24,3 cm |
+
+Das offene TIN stützt alle zurückgehaltenen Punkte. Mit 5 m Limit
+bleiben in Riedholz zwei davon ohne Stützung. Die Kennzahlen je Variante
+und die Rohdaten stehen im Abnahmeordner `.cache/hag-tin/run-t6wisybp`.
+
+### Laufzeitvergleich
+
+Fünf rotierende Runden je Engine und Profil auf demselben M1 mit
+frischen Prozessen, warmem Dateicache und Temurin 25.0.3+9 unter
+`-Xmx512m`. Beide Engines rechnen HAG für die gleichen Eingabepunkte und
+erheben `Z`- und `HeightAboveGround`-Statistik für die gleiche
+Vegetationsauswahl mit `writers.null`. PDAL 2.10.2 nutzt
+`filters.hag_delaunay` mit `count: 10`, `allow_extrapolation: true` und
+`--nostream`. Der Vergleich verwendet das offene Java-TIN. Die
+vorbereitete LAS enthält alle Punkte im gleichen Stützfenster nach
+der vorgängigen Selektion.
+
+| Kern | Eingabe | Reader | Java Wandzeit Median und Spanne in s | PDAL Wandzeit Median und Spanne in s | Prozess-CPU Median Java / PDAL in s | Spitzen-RSS Java / PDAL in MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Riedholz | LAZ | 1 | 5,729 (5,646–5,924) | 9,043 (8,982–9,251) | 6,58 / 9,90 | 318,9 / 580,1 |
+| Riedholz | LAZ | 4 | 2,318 (2,293–2,396) | 7,800 (7,750–8,178) | 7,85 / 10,03 | 332,5 / 607,3 |
+| Riedholz | LAS | 1 | 1,473 (1,461–1,487) | 6,776 (6,744–6,921) | 2,07 / 6,75 | 283,0 / 206,0 |
+| Wald | LAZ | 1 | 12,331 (12,126–12,358) | 28,799 (28,663–28,832) | 13,29 / 30,29 | 367,8 / 1096,1 |
+| Wald | LAZ | 4 | 4,464 (4,412–4,507) | 25,885 (25,839–26,186) | 15,21 / 31,20 | 372,5 / 1115,9 |
+| Wald | LAS | 1 | 2,790 (2,745–2,927) | 23,870 (23,728–23,962) | 3,50 / 23,81 | 280,5 / 470,3 |
+
+| Kern | Eingabe | Reader | Java-Vorlauf in s | TIN-Aufbau in s | Zweiter Durchlauf in s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Riedholz | LAZ | 1 | 2,354 | 0,521 | 2,685 |
+| Riedholz | LAZ | 4 | 0,736 | 0,523 | 0,943 |
+| Riedholz | LAS | 1 | 0,214 | 0,522 | 0,619 |
+| Wald | LAZ | 1 | 5,214 | 0,504 | 6,481 |
+| Wald | LAZ | 4 | 1,480 | 0,499 | 2,359 |
+| Wald | LAS | 1 | 0,372 | 0,495 | 1,792 |
+
+Die Java-Phasen sind je eigene Mediane. Der zweite Durchlauf enthält
+das erneute Lesen, die HAG-Abfragen und die Ausgabe der Metadaten.
+Die Ein-Minuten-Last lag zwischen 2,30 und 4,17. Auf vorbereiteter
+LAS lagen die Wandzeitmediane von Java um den Faktor 4,6 in Riedholz
+und 8,6 im Wald unter den PDAL-Medianen. Auf der Riedholzer LAS
+war die Spitzen-RSS von PDAL niedriger.
+
+`python3 tools/check-hag-tin.py <pdal>` wiederholt die Korrektheitsprüfung.
+`--benchmark-csv <csv>` aktiviert die 60 Zeitläufe. Laufprotokoll und
+Einzelmessungen liegen in `.cache/hag-tin/benchmark.log` und
+`.cache/hag-tin/benchmark.csv`.
