@@ -37,7 +37,7 @@ tasks.named('test') {
 
 tasks.register('downloadTestData') {
     group = 'verification'
-    description = 'Download the Solothurn 2019 (-Ptile=2019, 2019-urban, 2019-height, or 2019-riedholz), 2014, or Autzen fixture.'
+    description = 'Download a Solothurn LAS/LAZ fixture or one of the local COPC fixtures (-Ptile=autzen or stgallen-copc).'
     doLast {
         def tile = providers.gradleProperty('tile').getOrElse('2019')
         def datasets = [
@@ -47,16 +47,32 @@ tasks.register('downloadTestData') {
             '2019-riedholz': [grid: '2610000_1232500', year: '2019', size: 30_303_122L],
             '2014': [grid: '2592000_1228000', size: 74_261_841L],
             'autzen': [filename: 'autzen-classified.copc.laz', size: 81_123_042L,
-                       url: 'https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz']
+                       url: 'https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz'],
+            'stgallen-copc': [
+                filename: 'swisssurface3d_2024_2745-1254_2056_5728.copc.laz',
+                size: 175_785_972L,
+                sha256: '02d059a02d8ec07eda4c4f9e67e1d8850407da47e4d1c0b80e46f79481d9c1c2',
+                url: 'https://data.geo.admin.ch/ch.swisstopo.swisssurface3d/swisssurface3d_2024_2745-1254/swisssurface3d_2024_2745-1254_2056_5728.copc.laz'
+            ]
         ]
         def dataset = datasets[tile]
         if (dataset == null) {
-            throw new GradleException('Expected -Ptile=2019, 2019-urban, 2019-height, 2019-riedholz, 2014, or autzen')
+            throw new GradleException("Unknown -Ptile=${tile}. Expected one of ${datasets.keySet().join(', ')}")
         }
         def directory = file('.cache/test-data')
         long bytes = dataset.size
         def target = new File(directory, dataset.filename ?: "so-${tile}.laz")
-        if (target.isFile() && target.length() == bytes) {
+        def matchesDigest = { File candidate ->
+            if (dataset.sha256 == null) {
+                return true
+            }
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            candidate.withInputStream { input ->
+                new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+            }
+            digest.digest().encodeHex().toString() == dataset.sha256
+        }
+        if (target.isFile() && target.length() == bytes && matchesDigest(target)) {
             logger.lifecycle("Using ${target} (${bytes} bytes)")
             return
         }
@@ -81,6 +97,9 @@ tasks.register('downloadTestData') {
                 if (temporary.toFile().length() != bytes || new String(input.readNBytes(4), 'US-ASCII') != 'LASF') {
                     throw new GradleException("Incomplete or invalid test data: ${temporary}")
                 }
+            }
+            if (!matchesDigest(temporary.toFile())) {
+                throw new GradleException("SHA-256 differs for ${target}")
             }
             java.nio.file.Files.move(temporary, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             logger.lifecycle("Downloaded ${target} (${bytes} bytes)")

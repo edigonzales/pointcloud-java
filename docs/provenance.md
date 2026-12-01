@@ -104,6 +104,7 @@ PDAL-Datenbestand. Die Dateien für die lokale Abnahme liegen im ignorierten Cac
 | `so-2019-riedholz.laz` | [2610000_1232500.ch.so.agi.lidar_2019.pointcloud.laz](https://files.geo.so.ch/ch.so.agi.lidar_2019.pointcloud/aktuell/2610000_1232500.ch.so.agi.lidar_2019.pointcloud.laz) | 30'303'122 | 26.11.2026 |
 | `so-2014.laz` | [2592000_1228000.ch.so.agi.lidar_2014.pointcloud.laz](https://files.geo.so.ch/ch.so.agi.lidar_2014.pointcloud/aktuell/2592000_1228000.ch.so.agi.lidar_2014.pointcloud.laz) | 74'261'841 | 23.11.2026 |
 | `autzen-classified.copc.laz` | [Autzen Stadium](https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz) | 81'123'042 | 24.11.2026 |
+| `swisssurface3d_2024_2745-1254_2056_5728.copc.laz` | [swissSURFACE3D St. Gallen 2024](https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swisssurface3d/items/swisssurface3d_2024_2745-1254) | 175'785'972 | 01.12.2026 |
 
 [Downloadangebot des Kantons](https://data.geo.so.ch/?filter=ch.so.agi.lidar_2019.pointcloud)
 · [COPC-Beispieldaten](https://copc.io/#example-data)
@@ -154,3 +155,10 @@ hinter den formatüblichen NIR-Wert schreiben.
 `chunks.laz` wurde mit demselben Werkzeug erzeugt. Es enthält 50'003
 synthetische Punkte in zwei Chunks. Die rohe X-Koordinate gibt die
 ursprüngliche Position im Strom an.
+
+`multipage.copc.laz` enthält 1'600 synthetische Punkte im Format 8
+mit NIR, einem UInt16-Extra-Bytes-Attribut und EPSG:2056. Das Werkzeug
+erzeugt die COPC-Datei mit PDAL 2.10.2 und lagert einen vorhandenen
+Knoten in eine Kindseite aus. Die drei Punktchunks und ihre Chunktabelle
+bleiben dabei erhalten. Das Testfenster wählt die physischen Chunk-IDs
+0 und 2. Die 8'990-Byte-Datei lässt sich bytegleich reproduzieren.

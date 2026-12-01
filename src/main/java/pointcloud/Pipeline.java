@@ -40,7 +40,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
+import java.util.function.LongSupplier;
 
 /** A linear PDAL-subset pipeline. Execution state is created afresh for each run. */
 public final class Pipeline {
@@ -48,10 +48,6 @@ public final class Pipeline {
     private static final String RASTER_WRITER = "writers.raster";
     private static final String DTM_WRITER = "writers.dtm";
     private static final int MAX_HEIGHT_THRESHOLDS = 8;
-    private static final String BOUND = "\\s*\\[\\s*(" + Expression.NUMBER + ")\\s*,\\s*("
-            + Expression.NUMBER + ")\\s*]\\s*";
-    private static final Pattern BOX = Pattern.compile("\\s*\\(" + BOUND + "," + BOUND
-            + "(?:," + BOUND + ")?\\)\\s*");
     static final Gson JSON = new GsonBuilder().setStrictness(Strictness.STRICT)
             .setPrettyPrinting().serializeNulls().create();
 
@@ -117,6 +113,8 @@ public final class Pipeline {
     }
 
     private final Path input;
+    private final boolean copc;
+    private final Bounds copcBounds;
     private final Path output;
     private final Path supportOutput;
     private final HagStage hag;
@@ -134,15 +132,26 @@ public final class Pipeline {
         JsonElement first = stages.get(0);
         if (first.isJsonPrimitive() && first.getAsJsonPrimitive().isString()) {
             input = filename(first.getAsString(), true);
+            copc = false;
+            copcBounds = null;
         } else {
             JsonObject stage = stageObject(first, 1);
             String type = type(stage, 1);
             try {
-                if (!type.equals("readers.las")) {
-                    throw new IllegalArgumentException("the first stage must be readers.las");
+                copc = type.equals(CopcReader.TYPE);
+                if (copc) {
+                    options(stage, "filename", "bounds");
+                } else if (type.equals("readers.las")) {
+                    options(stage, "filename");
+                } else {
+                    throw new IllegalArgumentException("the first stage must be readers.las or " + CopcReader.TYPE);
                 }
-                options(stage, "filename");
-                input = filename(string(stage, "filename"), true);
+                String source = string(stage, "filename");
+                if (copc && source.contains("://")) {
+                    throw new IllegalArgumentException("filename must be a local path");
+                }
+                input = filename(source, true);
+                copcBounds = copc && stage.has("bounds") ? Bounds.parse(string(stage, "bounds")) : null;
             } catch (IllegalArgumentException e) {
                 throw atStage(1, type, e.getMessage());
             }
@@ -289,7 +298,12 @@ public final class Pipeline {
     }
 
     record BatchInput(LasHeader header, FileChannel channel, BatchReader reader, BooleanSupplier finished,
-                      Closeable source) implements Closeable {
+                      Closeable source, LongSupplier pointsRead) implements Closeable {
+        BatchInput(LasHeader header, FileChannel channel, BatchReader reader, BooleanSupplier finished,
+                   Closeable source) {
+            this(header, channel, reader, finished, source, header::pointCount);
+        }
+
         @Override
         public void close() throws IOException {
             source.close();
@@ -332,11 +346,11 @@ public final class Pipeline {
     }
 
     Result run(int batchSize, boolean overwrite, InputFactory inputs, ResultOutput resultOutput) throws IOException {
-        return run(batchSize, overwrite, inputs, resultOutput, null);
+        return run(batchSize, overwrite, inputs, resultOutput, null, 1);
     }
 
     Result run(int batchSize, boolean overwrite, InputFactory inputs, ResultOutput resultOutput,
-               Consumer<String> diagnostics) throws IOException {
+               Consumer<String> diagnostics, int workers) throws IOException {
         var filters = new Filter[stages.size() - 2];
         for (int i = 0; i < filters.length; i++) {
             if (voxel != null && i + 2 == voxel.position) {
@@ -351,6 +365,9 @@ public final class Pipeline {
         }
         checkDemOutputAlias();
         checkSupportDestinations();
+        if (copc) {
+            inputs = (path, size) -> CopcReader.open(path, size, workers, copcBounds, diagnostics);
+        }
         if (voxel != null) {
             return runVoxel(batchSize, overwrite, inputs, resultOutput, filters, diagnostics);
         }
@@ -569,7 +586,7 @@ public final class Pipeline {
                     publish.finish();
                 };
             }
-            var result = new Result(reader.header().pointCount(), selected, writer == null ? 0 : writer.pointCount(),
+            var result = new Result(reader.pointsRead().getAsLong(), selected, writer == null ? 0 : writer.pointCount(),
                     List.copyOf(results), pointsBinned, dtm);
             resultOutput.publish(result, finish);
             return result;
@@ -760,31 +777,9 @@ public final class Pipeline {
         if (hasPolygon) {
             return polygonCrop(string(stage, "polygon"), bool(stage, "outside", false));
         }
-        var box = BOX.matcher(string(stage, "bounds"));
-        if (!box.matches()) {
-            throw new IllegalArgumentException("bounds must be one PDAL 2D or 3D box");
-        }
-        double minX = Expression.finite(box.group(1));
-        double maxX = Expression.finite(box.group(2));
-        double minY = Expression.finite(box.group(3));
-        double maxY = Expression.finite(box.group(4));
-        boolean hasZ = box.group(5) != null;
-        double minZ = hasZ ? Expression.finite(box.group(5)) : 0;
-        double maxZ = hasZ ? Expression.finite(box.group(6)) : 0;
-        if (minX > maxX || minY > maxY || minZ > maxZ) {
-            throw new IllegalArgumentException("bounds minimum exceeds maximum");
-        }
+        Bounds bounds = Bounds.parse(string(stage, "bounds"));
         boolean outside = bool(stage, "outside", false);
-        return (batch, point) -> {
-            double x = batch.x(point);
-            double y = batch.y(point);
-            boolean inside = minX <= x && x <= maxX && minY <= y && y <= maxY;
-            if (inside && hasZ) {
-                double z = batch.z(point);
-                inside = minZ <= z && z <= maxZ;
-            }
-            return inside != outside;
-        };
+        return (batch, point) -> bounds.contains(batch, point) != outside;
     }
 
     private static Expression.Selection polygonCrop(String wkt, boolean outside) {

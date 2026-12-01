@@ -1,0 +1,16 @@
+{
+  "pipeline": [
+    {
+      "type": "readers.copc",
+      "filename": ".cache/test-data/swisssurface3d_2024_2745-1254_2056_5728.copc.laz",
+      "bounds": "([2745400,2745600],[1254400,1254600])"
+    },
+    {
+      "type": "writers.las",
+      "filename": "build/results/stgallen-crop.las",
+      "forward": "all",
+      "extra_dims": "all",
+      "compression": false
+    }
+  ]
+}

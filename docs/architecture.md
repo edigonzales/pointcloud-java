@@ -39,8 +39,9 @@ Decoder und zwei wiederverwendete Punktpuffer. Alle Worker teilen die
 einmal validierte Chunktabelle. Die Pipeline erhält die Chunks in
 Dateireihenfolge und berechnet Statistik und LAS-Ausgabe in dieser
 Reihenfolge. Die Workerzahl ist durch die Zahl verfügbarer Chunks begrenzt.
-Lokale COPC-Dateien werden über ihre LAZ-Chunks in physischer
-Dateireihenfolge gelesen.
+Der normale LAZ-Reader verarbeitet lokale COPC-Dateien über ihre
+LAZ-Chunks in physischer Dateireihenfolge. Für räumlichen Zugriff auf
+die Hierarchie dient [`readers.copc`](#lokale-copc-ausschnitte).
 
 Unkomprimierte LAS-Dateien, LAZ-Dateien mit gültig fehlender Chunktabelle
 oder weniger als zwei Chunks sowie Dateien mit einem dekodierten Chunk
@@ -99,6 +100,7 @@ Punktformat geprüft.
 | Stage | Optionen |
 | --- | --- |
 | `readers.las` | `filename` für eine lokale LAS-/LAZ-Datei. Als erste Stage ist der Dateiname auch direkt zulässig. |
+| `readers.copc` | `filename` für eine lokale COPC-Datei und optionale inklusive 2D- oder 3D-`bounds` im Eingabe-CRS. [Lokale COPC-Ausschnitte](#lokale-copc-ausschnitte) |
 | `filters.crop` | Genau eine Geometrieoption. `bounds` als `([xmin,xmax],[ymin,ymax])` mit optionalem dritten Z-Intervall oder `polygon` als einzelnes 2D-WKT-Polygon. Grenzen sind inklusiv. `outside: true` invertiert die Auswahl. |
 | `filters.expression` | `expression` enthält Dimensionsvergleiche mit endlichen Dezimalliteralen. Unterstützt sind `== != < <= > >=`, `!`, `&&`, `\|\|` und Klammern. Negation bindet vor UND, UND vor ODER. |
 | `filters.decimation` | Ganzzahlige `step` (Standard 1), `offset` (Standard 0) und exklusives `limit` (optional). Zählung ab 0 über die Eingabe dieser Stage. |
@@ -151,6 +153,33 @@ Punkte. `--laz-workers` wählt die maximale Zahl der LAZ-Decoder-Worker
 `--batch-size` wählt die Batchgrösse für die serielle Verarbeitung.
 `--overwrite` erlaubt das Ersetzen vorhandener Ziele.
 `pointcloud --diagnostics ...` aktiviert Stacktraces.
+
+### Lokale COPC-Ausschnitte
+
+`readers.copc` nutzt die COPC-1.0-Hierarchie und den bestehenden
+LAZ-1.4-Decoder für Punktformate 6–8. `bounds` hat dieselbe inklusive
+Box-Syntax wie bei `filters.crop`. Die Stage verwendet alle Ebenen des
+Octrees. Ohne `bounds` übergibt sie alle Punkte. Ein Fenster ohne Treffer
+ergibt eine reguläre leere Auswahl.
+
+Der Reader gleicht den Index mit der LASzip-Chunktabelle ab. Die
+Hierarchie ist auf 64 MiB begrenzt, für die Chunktabelle gilt die
+Million-Chunks-Grenze. Berührende Knoten sind Kandidaten. Der Reader
+dekodiert die gewählten Chunks in physischer Dateireihenfolge und
+prüft die XYZ-Koordinaten gegen die exakten Grenzen. Zu grosse
+Parallel-Chunks werden seriell in den üblichen begrenzten Batches
+gelesen. EOF bestätigt das erfolgreiche Lesen der gewählten Chunks.
+
+`pointsRead` zählt die Punkte, die nach der Bounds-Prüfung in die
+Pipeline gelangen. `--diagnostics` meldet auf stderr die Zahl der
+Kandidatenchunks, ihrer Punkte und ihrer komprimierten Bytes. Diese
+Bytes beschreiben den Umfang der Chunk-Auswahl.
+
+Die unterstützte lokale Teilmenge verwendet dieselben Optionen
+`filename` und `bounds` wie PDAL. Java behält die physische
+Dateireihenfolge auch bei paralleler Dekodierung. Die unabhängige
+PDAL-Abnahme vergleicht die Auswahl einschliesslich der Häufigkeit
+gleicher Rohrecords. [PDAL-Reader](https://pdal.org/en/stable/stages/readers.copc.html)
 
 ### Voxel-Ausdünnung
 

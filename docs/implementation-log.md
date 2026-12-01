@@ -2040,3 +2040,45 @@ die bestehenden Reader, Batches, Selektionen und Writer.
   `.cache/voxel/benchmark.csv` und `.cache/voxel/benchmark.log`.
 
 [Voxel-Realdatenvergleich](experiments.md#xyz-voxel-ausdünnung-gegen-pdal-2102)
+
+## Lokale COPC-Ausschnitte
+
+1. Dezember 2026. Basis `c719d65`. `readers.copc` prüft die
+Hierarchie gegen die LAZ-Chunktabelle, dekodiert die ausgewählten Chunks
+in physischer Reihenfolge und schneidet danach punktgenau zu. Die
+Einfachheitsprüfung nutzt den vorhandenen Chunkdecoder, die geordnete
+Parallelübergabe und dieselbe Bounds-Prüfung wie `filters.crop`.
+Das Ausgabeformat bleibt bei einem Ausschnitt an den Originalrecords
+und ihrer Quantisierung orientiert.
+
+- `./gradlew clean check installDist` und nach dem ergänzenden
+  Randtest `./gradlew --offline -Pexperiments check :experiments:compileJava`
+  bestanden mit Temurin 25.0.3+9 und Gradle 9.9.1 auf Apple M1.
+  Die finalen JUnit-Berichte enthalten 274 Produkt- und 16
+  Experimenttests in 2,782 beziehungsweise 0,965 s summierter
+  Suitezeit ohne Fehler und übersprungene Tests.
+- Die reproduzierbare Format-8-Fixture prüft zwei Hierarchieseiten,
+  nicht aufeinanderfolgende Chunks, exakte Grenzen und intakte
+  NIR- und Extra-Bytes-Werte. Ein beschädigter ausgeschlossener
+  Chunk wird übersprungen. Ein beschädigter gewählter Chunk oder
+  ein Abbruch lässt bestehende Ausgaben intakt.
+- Die unabhängige PDAL-2.10.2-Produktsuite verglich 496’586
+  Rohrecords bytegenau. SIGTERM ergab Exit 143 ohne
+  veröffentlichte oder temporäre Ausgabe. Das Laufprotokoll liegt
+  unter `build/reports/copc-pdal-product.log`.
+- Der opt-in-Download der St. Galler COPC-Kachel wurde anhand
+  der amtlichen SHA-256-Prüfsumme geprüft. Das CLI-Beispiel
+  schrieb 1’528’505 Originalrecords. Die Realdatenabnahme
+  auf Autzen sowie in beiden St. Galler Fenstern bestätigte
+  bytegleiche Java-LAS-Dateien und dieselbe Rohrecordauswahl
+  mit PDAL 2.10.2. Das Protokoll liegt unter
+  `.cache/copc/acceptance.log`.
+- Die 90 Benchmarks prüften die jeweils erzeugten Rohrecords.
+  Mit vier Workern lag der Java-COPC-Wandzeitmedian bei
+  0,390 s in Autzen und bei 0,844 s beziehungsweise 0,817 s in
+  St. Gallen. Das sind Faktoren 4,4, 4,2 und 4,5 gegenüber dem
+  jeweiligen Java-Vollscan. Die PDAL-COPC-Mediane lagen bei
+  0,107 s, 0,633 s und 0,365 s. Rohdaten und Laufprotokoll liegen
+  unter `.cache/copc/timings.csv` und `.cache/copc/benchmark.log`.
+
+[COPC-Realdatenvergleich](experiments.md#lokale-copc-ausschnitte-gegen-pdal-2102)

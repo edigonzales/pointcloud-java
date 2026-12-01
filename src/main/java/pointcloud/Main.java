@@ -181,6 +181,7 @@ public final class Main {
         Path metadata = null;
         boolean overwrite = false;
         int batchSize = LasReader.DEFAULT_BATCH_SIZE;
+        int lazWorkers = 1;
         var options = new HashSet<String>();
         for (int i = 2; i < args.length; i++) {
             String option = args[i];
@@ -198,6 +199,7 @@ public final class Main {
                 case "--laz-workers" -> {
                     int workers = lazWorkers(value(args, ++i, option));
                     inputs = (path, size) -> ParallelLazReader.open(path, size, workers);
+                    lazWorkers = workers;
                 }
                 case "--overwrite" -> overwrite = true;
                 default -> throw new IllegalArgumentException("Unknown pipeline option " + option);
@@ -213,9 +215,9 @@ public final class Main {
             out.println(Pipeline.JSON.toJson(pipeline.run(batchSize, overwrite, inputs, (result, finish) -> {
                 checkSupportConfigAlias(pipeline, config);
                 Pipeline.publishOutput(result, finish);
-            }, diagnostics)));
+            }, diagnostics, lazWorkers)));
         } else {
-            runWithMetadata(pipeline, config, metadata, batchSize, overwrite, inputs, diagnostics);
+            runWithMetadata(pipeline, config, metadata, batchSize, overwrite, inputs, diagnostics, lazWorkers);
         }
     }
 
@@ -228,7 +230,7 @@ public final class Main {
 
     private static void runWithMetadata(Pipeline pipeline, Path config, Path metadata, int batchSize,
                                         boolean overwrite, Pipeline.InputFactory inputs,
-                                        Consumer<String> diagnostics) throws IOException {
+                                        Consumer<String> diagnostics, int lazWorkers) throws IOException {
         checkMetadata(metadata, pipeline, config, overwrite);
         if (pipeline.output() != null && Pipeline.destinationsOverlap(pipeline.output(), metadata)) {
             throw new IOException("Output and metadata destinations must be separate files: "
@@ -240,7 +242,7 @@ public final class Main {
             pipeline.run(batchSize, overwrite, inputs, (result, finish) -> {
                 Files.writeString(temporary, Pipeline.JSON.toJson(result) + System.lineSeparator());
                 publishWithMetadata(temporary, metadata, pipeline, config, overwrite, finish);
-            }, diagnostics);
+            }, diagnostics, lazWorkers);
         } finally {
             Files.deleteIfExists(temporary);
         }

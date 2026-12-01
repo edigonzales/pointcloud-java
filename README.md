@@ -1,11 +1,10 @@
 # PointCloud Java
 
 PointCloud Java ist eine eigenständige Java-25-Bibliothek und CLI für
-lokale LAS-/LAZ-Dateien. Der [Auftrag](codex-auftrag-pointcloud-java.md) begrenzt
-das Produkt auf LAS- und GeoTIFF-Ausgabe sowie lineare Pipelines einer definierten PDAL-Teilmenge.
-CRS-Reprojektion, COPC-/EPT-Raumsuche und Plugin-Graphen liegen ausserhalb
-dieses Umfangs. Der aktuelle Stand ist im [Etappenprotokoll](docs/implementation-log.md)
-festgehalten.
+lokale LAS-/LAZ-Dateien. Der [Auftrag](codex-auftrag-pointcloud-java.md) definiert
+den Produktumfang mit lokaler COPC-Raumsuche, LAS- und GeoTIFF-Ausgabe
+sowie linearen Pipelines einer PDAL-Teilmenge. Der aktuelle Stand ist im
+[Etappenprotokoll](docs/implementation-log.md) festgehalten.
 
 Mit einem JDK 25 im `JAVA_HOME` oder auf `PATH`:
 
@@ -26,6 +25,16 @@ Record length: 40
 
 Der Standardbuild verwendet den Gradle-Wrapper und Groovy DSL. Er benötigt
 keine nativen LiDAR-Bibliotheken, Spezialhardware oder Realdaten.
+
+[`readers.copc`](docs/architecture.md#lokale-copc-ausschnitte) liest
+einen Ausschnitt direkt aus den passenden LAZ-Chunks einer lokalen
+COPC-Datei. Das Beispiel schreibt einen 200 × 200 m grossen Ausschnitt
+der swissSURFACE3D-Kachel St. Gallen als LAS.
+
+```sh
+./gradlew downloadTestData -Ptile=stgallen-copc
+"$cli" pipeline examples/copc-stgallen.json --laz-workers 4 --metadata build/results/copc-stgallen.json
+```
 
 `./gradlew distZip` erzeugt `build/distributions/pointcloud.zip`. Das ZIP
 enthält den CLI-Launcher, die Bibliotheken und die Lizenzdatei. Für Bibliotheksaufrufe

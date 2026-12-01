@@ -2533,3 +2533,85 @@ Die Referenz braucht PDAL 2.10.2 mit passender PROJ-Datenbank und
 für die Zeitmessung macOS. Ohne `--benchmark-csv` führt das Skript
 die Korrektheitsprüfung aus. Die Laufzeitmessung prüft die erzeugten
 LAS-Dateien erneut gegen die zuvor abgenommenen Ausgaben.
+
+## Lokale COPC-Ausschnitte gegen PDAL 2.10.2
+
+Die Java-Baseline liest dieselbe COPC-Datei über `readers.las`
+vollständig und filtert danach mit `filters.crop`. Die indexierten
+Varianten lesen die passenden Chunks über `readers.copc`. Alle
+Varianten schreiben eine unkomprimierte LAS-Datei und JSON-Metadaten.
+
+| Eingabe | Fenster in Eingabekoordinaten | Treffer | Kandidatenchunks | Punkte in diesen Chunks | Komprimierte Kandidatenbytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Autzen | E 636’550–636’850, N 850’650–850’950 ft | 67’557 | 10 von 278 | 440’021 | 3’942’505 (4,86 %) |
+| St. Gallen 2024, XY | E 2’745’400–2’745’600, N 1’254’400–1’254’600 m | 1’528’505 | 174 von 2’367 | 3’471’709 | 24’156’787 (13,75 %) |
+| St. Gallen 2024, XYZ | Gleiches XY-Fenster, Z 660–700 m | 106’001 | 75 von 2’367 | 2’950’605 | 20’668’207 (11,76 %) |
+
+Die Java-LAS-Dateien sind in allen drei Profilen bytegleich zum
+Vollscan mit Crop. Die Metadaten stimmen je Java-Reader mit einem
+und vier Workern überein. PDAL 2.10.2 liefert mit beiden Workerzahlen
+dieselben Rohrecords einschliesslich ihrer Häufigkeit und dieselbe
+Quantisierung. Das CRS entspricht jeweils der Quelle. Autzen
+verwendet EPSG:2992 mit EPSG:6360, St. Gallen deklariert EPSG:2056.
+PDAL meldet im Reader-JSON die Punktzahl der Datei. Java
+`readers.copc` meldet unter `pointsRead` die Trefferzahl vor
+nachfolgenden Filtern.
+
+Die Bytezahlen stammen aus den Grössen der tatsächlich ausgewählten
+Chunks. Sie beziffern die komprimierten Punktdaten für die
+Dekodierung. Betriebssystem, Dateicache und die Speicherzuordnung
+bestimmen zusätzlich die physischen Lesezugriffe.
+
+### Laufzeit auf dem M1
+
+Apple M1 mit 16 GiB und macOS 15.8.1, Temurin 25.0.3+9 unter
+`-Xmx512m` und natives PDAL 2.10.2. Pro Fenster liefen fünf
+rotierende Runden mit frischen Prozessen und warmen Dateicaches.
+PDAL nutzte `--stream` und `requests` 1 oder 4.
+Die einminütige Systemlast lag zwischen 3,42 und 5,76.
+Andere Projektbenchmarks, Builds und Tests liefen ausserhalb der
+Messung. CPU summiert User- und Systemzeit.
+
+| Fenster | Engine | Worker | Wandzeit Median (Min–Max) in s | CPU Median in s | Höchste Spitzen-RSS in MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Autzen | Java Vollscan | 1 | 4,692 (4,680–4,830) | 5,500 | 332,6 |
+| Autzen | Java COPC | 1 | 0,456 (0,452–0,466) | 1,160 | 144,2 |
+| Autzen | PDAL COPC | 1 | 0,216 (0,215–0,219) | 0,220 | 63,4 |
+| Autzen | Java Vollscan | 4 | 1,725 (1,707–1,769) | 7,220 | 366,7 |
+| Autzen | Java COPC | 4 | 0,390 (0,386–0,441) | 1,750 | 171,8 |
+| Autzen | PDAL COPC | 4 | 0,107 (0,103–0,113) | 0,240 | 87,6 |
+| St. Gallen XY | Java Vollscan | 1 | 11,172 (11,060–11,503) | 12,310 | 419,2 |
+| St. Gallen XY | Java COPC | 1 | 1,759 (1,733–1,918) | 2,630 | 231,2 |
+| St. Gallen XY | PDAL COPC | 1 | 1,436 (1,386–1,544) | 1,850 | 91,7 |
+| St. Gallen XY | Java Vollscan | 4 | 3,570 (3,541–3,755) | 14,410 | 530,2 |
+| St. Gallen XY | Java COPC | 4 | 0,844 (0,787–0,901) | 3,600 | 275,3 |
+| St. Gallen XY | PDAL COPC | 4 | 0,633 (0,623–0,741) | 2,150 | 173,0 |
+| St. Gallen XYZ | Java Vollscan | 1 | 11,098 (11,088–11,213) | 12,290 | 419,2 |
+| St. Gallen XYZ | Java COPC | 1 | 1,505 (1,485–1,682) | 2,370 | 232,3 |
+| St. Gallen XYZ | PDAL COPC | 1 | 1,104 (1,053–1,158) | 1,110 | 96,0 |
+| St. Gallen XYZ | Java Vollscan | 4 | 3,708 (3,590–3,793) | 14,770 | 531,5 |
+| St. Gallen XYZ | Java COPC | 4 | 0,817 (0,772–0,947) | 3,330 | 271,1 |
+| St. Gallen XYZ | PDAL COPC | 4 | 0,365 (0,340–0,438) | 1,310 | 169,1 |
+
+Der Index senkte die Java-Wandzeit gegenüber dem Vollscan
+auf rund ein Viertel bei vier Workern. Mit einem Worker war
+Java-COPC je nach Fenster 6,4- bis 10,3-mal schneller als der
+Java-Vollscan. PDAL-COPC erreichte in allen sechs direkten
+Vergleichen den niedrigeren Median. Alle 90 Messläufe bestanden
+die Ausgabekontrolle. Die Rohmessungen mit Systemlast stehen in
+`.cache/copc/timings.csv`, das Laufprotokoll in
+`.cache/copc/benchmark.log`.
+
+### Reproduktion
+
+```sh
+./gradlew clean check installDist
+./gradlew downloadTestData -Ptile=autzen
+./gradlew downloadTestData -Ptile=stgallen-copc
+python3 tools/check-copc.py "$pdal" --benchmark-csv .cache/copc/timings.csv
+```
+
+PDAL benötigt eine passende PROJ-Datenbank. Ohne
+`--benchmark-csv` läuft nur die Korrektheitsabnahme. Das Benchmarkskript
+prüft die erzeugten LAS-Dateien nach jeder Messung gegen die
+abgenommenen Rohrecords.

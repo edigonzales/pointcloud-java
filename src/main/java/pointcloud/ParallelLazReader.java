@@ -40,15 +40,14 @@ final class ParallelLazReader implements Closeable {
             LazDecoder.ChunkTable sharedTable;
             try (var index = decoder(channel, header, null)) {
                 chunks = index.chunkCount();
-                capacity = chunkCapacity(header, index, chunks);
+                capacity = chunkCapacity(header, index, chunks, null);
                 sharedTable = reuseDecoder ? index.chunkTable() : null;
             }
             if (capacity == 0) {
                 channel.close();
                 return Pipeline.openSequential(path, batchSize);
             }
-            var reader = new ParallelLazReader(channel, header, chunks, capacity, Math.min(workers, chunks), sharedTable);
-            return new Pipeline.BatchInput(header, channel, reader::readBatch, reader::finished, reader);
+            return openChunks(channel, header, chunks, null, header.pointCount(), capacity, workers, sharedTable);
         } catch (IOException | RuntimeException | Error failure) {
             try {
                 channel.close();
@@ -59,13 +58,20 @@ final class ParallelLazReader implements Closeable {
         }
     }
 
-    private static int chunkCapacity(LasHeader header, LazDecoder index, int chunks) {
+    static Pipeline.BatchInput openChunks(FileChannel channel, LasHeader header, int chunks, int[] selected,
+                                          long points, int capacity, int workers, LazDecoder.ChunkTable table) {
+        var reader = new ParallelLazReader(channel, header, chunks, selected, points, capacity,
+                Math.min(workers, chunks), table);
+        return new Pipeline.BatchInput(header, channel, reader::readBatch, reader::finished, reader);
+    }
+
+    static int chunkCapacity(LasHeader header, LazDecoder index, int chunks, int[] selected) {
         if (chunks <= 1) {
             return 0;
         }
         long capacity = 0;
         for (int i = 0; i < chunks; i++) {
-            var chunk = index.chunk(i);
+            var chunk = index.chunk(selected == null ? i : selected[i]);
             // LAS 1.4 decoders also keep the compressed field layers in arrays until the next chunk.
             if (chunk.points() * header.recordLength() > MAX_CHUNK_BYTES
                     || (header.pointFormat() >= 6 && chunk.end() - chunk.offset() > MAX_CHUNK_BYTES)) {
@@ -76,7 +82,7 @@ final class ParallelLazReader implements Closeable {
         return (int) capacity;
     }
 
-    private static LazDecoder decoder(FileChannel file, LasHeader h, LazDecoder.ChunkTable table) throws IOException {
+    static LazDecoder decoder(FileChannel file, LasHeader h, LazDecoder.ChunkTable table) throws IOException {
         return new LazDecoder(file, h.pointOffset(), h.pointEnd(), h.pointCount(),
                 h.pointFormat(), h.recordLength(), h.laszip, table);
     }
@@ -104,6 +110,8 @@ final class ParallelLazReader implements Closeable {
     private final FileChannel channel;
     private final LasHeader header;
     private final int chunks;
+    private final int[] selected;
+    private final long points;
     private final int capacity;
     private final ExecutorService pool;
     private final ArrayList<ArrayBlockingQueue<Job>> queues = new ArrayList<>();
@@ -115,11 +123,13 @@ final class ParallelLazReader implements Closeable {
     private boolean finished;
     private IOException failure;
 
-    private ParallelLazReader(FileChannel channel, LasHeader header, int chunks, int capacity, int workerCount,
-                              LazDecoder.ChunkTable sharedTable) {
+    private ParallelLazReader(FileChannel channel, LasHeader header, int chunks, int[] selected, long points,
+                              int capacity, int workerCount, LazDecoder.ChunkTable sharedTable) {
         this.channel = channel;
         this.header = header;
         this.chunks = chunks;
+        this.selected = selected;
+        this.points = points;
         this.capacity = capacity;
         pool = Executors.newFixedThreadPool(workerCount);
         try {
@@ -171,7 +181,7 @@ final class ParallelLazReader implements Closeable {
 
     private void submit(PointBatch batch) {
         // Two buffers per worker. A consumed slot returns to the same worker.
-        var job = new Job(next, batch, new CompletableFuture<>());
+        var job = new Job(selected == null ? next : selected[next], batch, new CompletableFuture<>());
         queues.get(next % queues.size()).add(job);
         pending.addLast(job.result());
         next++;
@@ -194,7 +204,7 @@ final class ParallelLazReader implements Closeable {
                 submit(current);
             }
             if (pending.isEmpty()) {
-                if (read != header.pointCount()) {
+                if (read != points) {
                     throw new IOException("Point stream ended at the wrong position");
                 }
                 finished = true;

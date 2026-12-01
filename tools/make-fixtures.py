@@ -1,6 +1,7 @@
-"""Create small PointCloud Java LAS fixtures. Pass the PDAL executable as argv[1]."""
+"""Create small PointCloud Java LAS fixtures with PDAL. Use --only-copc for the COPC fixture."""
 
 from pathlib import Path
+import json
 import struct
 import subprocess
 import sys
@@ -12,8 +13,48 @@ def vlr(user, record, payload, extended=False):
     return struct.pack(f"<H16sH{length}32s", 0, user, record, len(payload), b"Fixture") + payload
 
 
+def make_copc_fixture(pdal, target):
+    with tempfile.TemporaryDirectory() as scratch:
+        source = Path(scratch) / "single-page.copc.laz"
+        config = Path(scratch) / "generate-copc.json"
+        config.write_text(json.dumps([
+            {"type": "readers.faux", "bounds": "([2594000,2596000],[1227500,1227501],[700,701])",
+             "count": 1600, "mode": "ramp"},
+            {"type": "filters.ferry", "dimensions": "=>Red,=>Green,=>Blue,=>Infrared,=>FixtureExtra"},
+            {"type": "filters.assign", "value": ["Red = 1234", "Green = 2345", "Blue = 3456",
+                                                 "Infrared = 4321", "FixtureExtra = 256"]},
+            {"type": "writers.copc", "filename": str(source), "fixed_seed": True, "threads": 1,
+             "creation_doy": 1, "creation_year": 2026, "a_srs": "EPSG:2056",
+             "extra_dims": "FixtureExtra=uint16"},
+        ]), encoding="utf-8")
+        subprocess.run([pdal, "pipeline", str(config)], check=True)
+        data = bytearray(source.read_bytes())
+
+    # Preserve PDAL's point chunks and LASzip table. Move the left child to its own hierarchy page.
+    evlr, evlr_count = struct.unpack_from("<QI", data, 235)
+    root, size = struct.unpack_from("<QQ", data, 375 + 54 + 40)
+    entries = list(struct.iter_unpack("<4iQii", data[root:root + size]))
+    expected_keys = {(0, 0, 0, 0), (1, 0, 0, 0), (1, 1, 0, 0)}
+    if evlr_count != 1 or root != evlr + 60 or root + size != len(data) or {
+            entry[:4] for entry in entries} != expected_keys:
+        raise RuntimeError("Unexpected single-page COPC fixture layout")
+    index = {entry[:4]: entry for entry in entries}
+    child = index[1, 0, 0, 0]
+    right = index[1, 1, 0, 0]
+    main = index[0, 0, 0, 0]
+    if not child[4] < right[4] < main[4]:
+        raise RuntimeError("Expected the two left-window chunks to be nonconsecutive")
+    reference = (*child[:4], root + size, 32, -1)
+    data[root:] = b"".join(struct.pack("<4iQii", *entry) for entry in [reference, main, right, child])
+    struct.pack_into("<Q", data, evlr + 20, size + 32)
+    target.write_bytes(data)
+
+
 directory = Path("src/test/resources/las")
 directory.mkdir(parents=True, exist_ok=True)
+if sys.argv[2:] == ["--only-copc"]:
+    make_copc_fixture(sys.argv[1], directory / "multipage.copc.laz")
+    raise SystemExit
 scales = (0.01, 0.02, 0.001)
 offsets = (2594000., 1227500., 700.)
 for fmt, length in [(0, 20), (1, 28), (2, 26), (3, 34), (6, 30), (7, 36), (8, 40)]:
@@ -87,3 +128,5 @@ with tempfile.TemporaryDirectory() as scratch:
             output.write(record)
     subprocess.run([sys.argv[1], "translate", str(las), str(directory / "chunks.laz"),
                     "--stream", "--writers.las.forward=all"], check=True)
+
+make_copc_fixture(sys.argv[1], directory / "multipage.copc.laz")
