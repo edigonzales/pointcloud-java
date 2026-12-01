@@ -2450,3 +2450,86 @@ Spitzen-RSS lag bei 740,33 MiB.
 Die Vergleichs-GeoPackages enthalten die Layer `alpha_huelle`,
 `nach_rueckpuffer`, `bestockung` und für die Lichtungsfenster
 `lichtung_offen`.
+
+## XYZ-Voxel-Ausdünnung gegen PDAL 2.10.2
+
+Die Voxelgrösse gilt für X, Y und Z. Verglichen wurden die vollständigen
+Kacheln Riedholz und Solothurn-Wald aus der Befliegung 2019 sowie der
+200-m-Ausschnitt in Riedholz mit Erstreflexionen der Klassen 2–5 und
+`Withheld == 0`. Beim Ausschnitt liegen 599’763 Punkte vor der Voxel-Stage.
+Die vorbereitete LAS enthält dieselben ausgewählten Originalrecords.
+
+| Eingabe | Punktzahl der Datei | Zellkante | Gewinner |
+| --- | ---: | ---: | ---: |
+| Riedholz, vollständige LAZ | 7’327’607 | 1 m | 842’114 |
+| Riedholz, 200-m-Ausschnitt aus der LAZ | 7’327’607 | 0,5 m | 314’988 |
+| Solothurn-Wald, vollständige LAZ | 14’566’627 | 2 m | 614’242 |
+| Riedholz, vorbereitete LAS | 599’763 | 0,5 m | 314’988 |
+
+Alle ausgewählten Rohrecords stimmten einschliesslich Häufigkeit
+bytegenau mit PDAL 2.10.2 überein. Java mit einem und vier LAZ-Workern
+erzeugte bytegleiche LAS- und JSON-Dateien. Ein von PDAL dekodierter
+Quelldatensatz bestätigte die ursprüngliche Dateireihenfolge. Das CRS
+EPSG:2056 und die übertragbaren Java-VLRs entsprachen der Quelle.
+Die Ausschnitte aus LAZ und vorbereiteter LAS enthielten dieselben
+314’988 Rohrecords in derselben Reihenfolge.
+
+### Laufzeit auf dem M1
+
+Apple M1 mit 16 GiB und macOS 15.8.1, Temurin 25.0.3+9 unter
+`-Xmx512m` und natives PDAL 2.10.2 mit GDAL 3.13.3. Je fünf
+rotierende Runden nutzten frische Prozesse, warme Dateicaches und
+unkomprimierte LAS-Ausgaben mit JSON-Metadaten. Die Vorbereitung
+der gemeinsamen LAS lag ausserhalb der Zeitmessung.
+Die einminütige Systemlast lag bei 4,06–5,91. Während der Messung
+liefen macOS-Hintergrunddienste. Builds, Tests und andere
+Projektbenchmarks waren abgeschlossen.
+
+| Eingabe | Engine und Worker | Wandzeit Median (Min–Max) in s | CPU Median in s | Spitzen-RSS Median / Max in MiB | Mio. Eingabepunkte/s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Riedholz LAZ | Java 1 | 5,090 (5,068–5,212) | 6,550 | 356,2 / 357,4 | 1,440 |
+| Riedholz LAZ | PDAL 1 | 3,284 (3,271–3,382) | 4,140 | 570,7 / 572,4 | 2,231 |
+| Riedholz LAZ | Java 4 | 1,865 (1,863–1,930) | 7,780 | 370,0 / 371,2 | 3,929 |
+| Riedholz LAZ | PDAL 4 | 2,062 (2,048–2,094) | 4,340 | 597,0 / 599,6 | 3,554 |
+| Wald LAZ | Java 1 | 10,350 (10,285–10,512) | 11,680 | 390,5 / 392,2 | 1,407 |
+| Wald LAZ | PDAL 1 | 6,655 (6,497–6,708) | 8,330 | 934,2 / 989,0 | 2,189 |
+| Wald LAZ | Java 4 | 3,379 (3,118–3,498) | 13,810 | 401,7 / 404,7 | 4,312 |
+| Wald LAZ | PDAL 4 | 3,593 (3,503–3,872) | 9,010 | 978,9 / 1035,4 | 4,054 |
+| Riedholz LAS | Java 1 | 0,433 (0,413–0,448) | 1,040 | 161,5 / 162,4 | 1,384 |
+| Riedholz LAS | PDAL 1 | 0,308 (0,306–0,314) | 0,300 | 103,7 / 104,1 | 1,947 |
+
+Mit vier Workern brauchte Java in Riedholz 9,6 % und im Wald 6,0 %
+weniger Wandzeit. Die beiden LAZ-Durchläufe verbrauchten zusammen
+mit der übrigen Verarbeitung mehr Prozess-CPU als PDAL. Mit
+einem Worker lag PDAL in allen gemessenen Profilen vorn.
+Die Wandzeiten enthalten JVM- beziehungsweise PDAL-Start und
+Ausgabe. CPU summiert User- und Systemzeit.
+
+| Java-Profil | Minima in s | Auswahl und Sortierung in s | Weitere Pipeline und Ausgabe in s |
+| --- | ---: | ---: | ---: |
+| Riedholz LAZ, 1 Worker | 2,079 | 2,806 | 0,086 |
+| Riedholz LAZ, 4 Worker | 0,648 | 1,020 | 0,086 |
+| Wald LAZ, 1 Worker | 4,638 | 5,523 | 0,075 |
+| Wald LAZ, 4 Worker | 1,341 | 1,657 | 0,078 |
+| Riedholz LAS, 1 Worker | 0,022 | 0,242 | 0,058 |
+
+Die Phasentabelle zeigt den Median je Phase. Sowohl die Ermittlung
+der Minima als auch die Auswahl enthalten einen vollständigen
+Readerdurchlauf. Die Rohmessungen mit Last pro Lauf stehen in
+`.cache/voxel/benchmark.csv`. Alle 50 Läufe bestanden die
+Ausgabekontrolle.
+
+### Reproduktion
+
+```sh
+./gradlew clean check installDist
+./gradlew downloadTestData
+./gradlew downloadTestData -Ptile=2019-riedholz
+python3 tools/check-voxel.py "$pdal" --benchmark-csv .cache/voxel/benchmark.csv
+python3 tools/check-voxel-memory.py
+```
+
+Die Referenz braucht PDAL 2.10.2 mit passender PROJ-Datenbank und
+für die Zeitmessung macOS. Ohne `--benchmark-csv` führt das Skript
+die Korrektheitsprüfung aus. Die Laufzeitmessung prüft die erzeugten
+LAS-Dateien erneut gegen die zuvor abgenommenen Ausgaben.

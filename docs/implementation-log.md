@@ -2000,3 +2000,43 @@ bleiben in der Dokumentation.
   Das Protokoll liegt in `build/reports/restored-baseline-pdal.log`.
 
 [Abschluss der Bestockungsversuche](experiments.md#abschluss-der-bestockungsversuche)
+
+## XYZ-Voxel-Ausdünnung
+
+1. Dezember 2026. Basis `a257d86`. Die Voxel-Stage ermittelt die
+Koordinatenminima nach den vorgängigen Filtern und speichert im zweiten
+Durchlauf je belegtem Voxel einen Originalrecord. Die Sortierung nach
+Dateiposition liefert die Gewinner an den bestehenden Pipeline- und
+Writerpfad. Die Eingabe wird zwischen den Durchläufen und vor der
+Veröffentlichung auf erkennbare Änderungen geprüft. Die
+Einfachheitsprüfung lässt den Voxelzustand im Filter und verwendet
+die bestehenden Reader, Batches, Selektionen und Writer.
+
+- `./gradlew clean check installDist` bestand mit Temurin 25.0.3+9
+  und Gradle 9.9.1 auf Apple M1 mit macOS 15.8.1. Alle 256 Produkttests
+  bestanden in 2,545 s summierter Suitezeit. Die neuen Tests prüfen
+  unter anderem XYZ-Grenzen, originale LAS-1.4-Records und Metadaten,
+  HAG vor und nach der Stage, Chunkgrenzen, Abbruch und geänderte
+  Eingaben. Die JUnit-Berichte stehen in `build/test-results/test`.
+- Die Speicherprobe lief unter `-Xmx512m` bei exakt 1’000’000
+  belegten Voxeln und separat bei 128 MiB gespeicherten Records
+  durch. In beiden Fällen ergab der nächste Punkt den erwarteten
+  Stagefehler ohne Teilpublikation.
+  Das Protokoll steht in `build/reports/voxel-memory.log`.
+- Die unabhängige PDAL-2.10.2-Produktsuite verglich 496’586
+  Records bytegenau und prüfte Header, Reihenfolge, VLRs, CRS
+  und Statistik. SIGTERM ergab Exit 143 ohne veröffentlichte
+  oder temporäre Ausgabe.
+  Das Protokoll steht in `build/reports/voxel-pdal-product.log`.
+- Das Riedholz-Beispiel mit der vorgängigen Bodenpunktselektion
+  schrieb 153’434 Originalrecords.
+- Drei LAZ-Profile und die vorbereitete Riedholz-LAS bestanden
+  den Rohrecordvergleich gegen PDAL 2.10.2. Die Realdatenprüfung
+  bestätigte LV95, ursprüngliche Dateireihenfolge und bytegleiche
+  Java-Resultate mit einem und vier LAZ-Workern. Alle 50
+  Zeitmessungen wiederholten die Ausgabekontrolle. Mit vier
+  Workern betrug der Java-/PDAL-Median 1,865/2,062 s in Riedholz und
+  3,379/3,593 s im Wald. Messdaten und Protokoll liegen unter
+  `.cache/voxel/benchmark.csv` und `.cache/voxel/benchmark.log`.
+
+[Voxel-Realdatenvergleich](experiments.md#xyz-voxel-ausdünnung-gegen-pdal-2102)

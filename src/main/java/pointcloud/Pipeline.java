@@ -28,6 +28,7 @@ import java.io.StringReader;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -35,8 +36,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /** A linear PDAL-subset pipeline. Execution state is created afresh for each run. */
@@ -117,6 +120,7 @@ public final class Pipeline {
     private final Path output;
     private final Path supportOutput;
     private final HagStage hag;
+    private final VoxelStage voxel;
     private final boolean appendHeightAboveGround;
     private final GroundGridWriter.Grid rasterGrid;
     private final TerrainWriter.Grid terrainGrid;
@@ -179,17 +183,35 @@ public final class Pipeline {
         } catch (IllegalArgumentException e) {
             throw atStage(position, type, e.getMessage());
         }
-        HagStage found = null;
+        HagStage foundHag = null;
+        VoxelStage foundVoxel = null;
         for (int i = 1; i < position - 1; i++) {
-            if (stages.get(i) instanceof JsonObject stage
-                    && HAG_FILTER.equals(type(stage, i + 1))) {
-                if (found != null) {
-                    throw atStage(i + 1, HAG_FILTER, "only one filters.hag_dem stage is supported");
+            if (stages.get(i) instanceof JsonObject stage) {
+                String filter = type(stage, i + 1);
+                if (HAG_FILTER.equals(filter)) {
+                    if (foundHag != null) {
+                        throw atStage(i + 1, HAG_FILTER, "only one filters.hag_dem stage is supported");
+                    }
+                    foundHag = parseHag(stage, i + 1);
+                } else if (VoxelSelection.TYPE.equals(filter)) {
+                    if (foundVoxel != null) {
+                        throw atStage(i + 1, filter, "only one " + filter + " stage is supported");
+                    }
+                    try {
+                        options(stage, "cell");
+                        double cell = stage.has("cell") ? number(stage, "cell") : 1.0;
+                        if (cell <= 0) {
+                            throw new IllegalArgumentException("cell must be positive");
+                        }
+                        foundVoxel = new VoxelStage(i + 1, cell);
+                    } catch (IllegalArgumentException e) {
+                        throw atStage(i + 1, filter, e.getMessage());
+                    }
                 }
-                found = parseHag(stage, i + 1);
             }
         }
-        hag = found;
+        hag = foundHag;
+        voxel = foundVoxel;
         if (appendHeight && hag == null) {
             throw atStage(position, type, "HeightAboveGround export requires a preceding " + HAG_FILTER + " stage");
         }
@@ -310,8 +332,16 @@ public final class Pipeline {
     }
 
     Result run(int batchSize, boolean overwrite, InputFactory inputs, ResultOutput resultOutput) throws IOException {
+        return run(batchSize, overwrite, inputs, resultOutput, null);
+    }
+
+    Result run(int batchSize, boolean overwrite, InputFactory inputs, ResultOutput resultOutput,
+               Consumer<String> diagnostics) throws IOException {
         var filters = new Filter[stages.size() - 2];
         for (int i = 0; i < filters.length; i++) {
+            if (voxel != null && i + 2 == voxel.position) {
+                continue;
+            }
             var filter = compile(i + 2);
             if (filter.dimensions.contains(Dimension.HeightAboveGround)
                     && (hag == null || filter.stage < hag.position)) {
@@ -321,94 +351,228 @@ public final class Pipeline {
         }
         checkDemOutputAlias();
         checkSupportDestinations();
+        if (voxel != null) {
+            return runVoxel(batchSize, overwrite, inputs, resultOutput, filters, diagnostics);
+        }
         try (var reader = inputs.open(input, batchSize)) {
-            for (var filter : filters) {
-                for (var dimension : filter.dimensions) {
-                    if (!dimension.available(reader.header().pointFormat())) {
-                        throw atStage(filter.stage, filter.type,
-                                "dimension " + dimension + " is absent from point format " + reader.header().pointFormat());
+            bindFilters(filters, reader);
+            return write(reader, reader.reader(), filters, 0, overwrite, resultOutput);
+        }
+    }
+
+    private void bindFilters(Filter[] filters, BatchInput reader) throws IOException {
+        for (var filter : filters) {
+            if (filter == null) {
+                continue;
+            }
+            for (var dimension : filter.dimensions) {
+                if (!dimension.available(reader.header().pointFormat())) {
+                    throw atStage(filter.stage, filter.type,
+                            "dimension " + dimension + " is absent from point format " + reader.header().pointFormat());
+                }
+            }
+        }
+        if (hag != null) {
+            int index = hag.position - 2;
+            var filter = filters[index];
+            filters[index] = new Filter(filter.stage, filter.type, filter.dimensions, hag.open(reader), null);
+        }
+    }
+
+    private record VoxelStage(int position, double cell) {}
+
+    private Result runVoxel(int batchSize, boolean overwrite, InputFactory inputs, ResultOutput resultOutput,
+                            Filter[] filters, Consumer<String> diagnostics) throws IOException {
+        long start = System.nanoTime();
+        int split = voxel.position - 2;
+        boolean prefixHag = hag != null && hag.position < voxel.position;
+        var selection = new VoxelSelection(voxel.position, voxel.cell, prefixHag);
+        selection.checkInterrupted();
+        var stamp = inputStamp(selection);
+        LasHeader header;
+        try (var reader = openVoxelInput(inputs, batchSize, selection)) {
+            header = reader.header();
+            bindFilters(filters, reader);
+            var prefix = new ArrayList<Filter>(split);
+            for (int i = 0; i < split; i++) {
+                var filter = filters[i];
+                if (filter.stats == null) {
+                    // The preliminary scan has its own input ordinal for each decimation.
+                    prefix.add(filter.type.equals("filters.decimation") ? compile(i + 2) : filter);
+                }
+            }
+            var boundsFilters = prefix.toArray(Filter[]::new);
+            scanVoxel(reader, selection, boundsFilters, boundsFilters.length, prefixHag, true);
+        }
+        checkInputStamp(selection, stamp);
+        long boundsEnd = System.nanoTime();
+        try (var reader = openVoxelInput(inputs, batchSize, selection)) {
+            if (!reader.header().copyHeader().equals(header.copyHeader())) {
+                throw selection.failure("input LAS header changed between scans", null);
+            }
+            scanVoxel(reader, selection, filters, split, prefixHag, false);
+            checkInputStamp(selection, stamp);
+            var batches = selection.orderedBatches(reader.header(), batchSize);
+            long selectionEnd = System.nanoTime();
+            var result = write(reader, batches, filters, split + 1, overwrite, (metadata, finish) -> {
+                selection.checkInterrupted();
+                checkInputStamp(selection, stamp);
+                resultOutput.publish(metadata, finish);
+            });
+            if (diagnostics != null) {
+                diagnostics.accept("voxel phase times (ns): minima=" + (boundsEnd - start)
+                        + " selection=" + (selectionEnd - boundsEnd) + " output=" + (System.nanoTime() - selectionEnd));
+            }
+            return result;
+        }
+    }
+
+    private BatchInput openVoxelInput(InputFactory inputs, int batchSize, VoxelSelection selection) throws IOException {
+        try {
+            return inputs.open(input, batchSize);
+        } catch (IOException e) {
+            throw selection.failure(e.getMessage(), e);
+        }
+    }
+
+    private BasicFileAttributes inputStamp(VoxelSelection selection) throws IOException {
+        try {
+            return Files.readAttributes(input, BasicFileAttributes.class);
+        } catch (IOException e) {
+            throw selection.failure(e.getMessage(), e);
+        }
+    }
+
+    private void checkInputStamp(VoxelSelection selection, BasicFileAttributes before) throws IOException {
+        var now = inputStamp(selection);
+        if (before.size() != now.size() || !before.lastModifiedTime().equals(now.lastModifiedTime())
+                || !Objects.equals(before.fileKey(), now.fileKey())) {
+            throw selection.failure("input changed during voxel selection", null);
+        }
+    }
+
+    private static void scanVoxel(BatchInput reader, VoxelSelection selection, Filter[] filters,
+                                  int end, boolean prefixHag, boolean boundsOnly) throws IOException {
+        double[] heights = null;
+        long ordinal = 0;
+        while (true) {
+            selection.checkInterrupted();
+            PointBatch batch;
+            try {
+                batch = reader.reader().readBatch();
+            } catch (IOException e) {
+                throw selection.failure(e.getMessage(), e);
+            }
+            if (batch == null) {
+                break;
+            }
+            if (prefixHag) {
+                heights = bindHeights(batch, heights);
+            }
+            for (int point = 0; point < batch.size(); point++, ordinal++) {
+                if (keeps(filters, 0, end, batch, point)) {
+                    if (boundsOnly) {
+                        selection.includeInBounds(batch, point);
+                    } else {
+                        selection.add(batch, point, ordinal);
                     }
                 }
             }
-            if (hag != null) {
-                int index = hag.position - 2;
-                var filter = filters[index];
-                filters[index] = new Filter(filter.stage, filter.type, filter.dimensions, hag.open(reader), null);
+            batch.heightAboveGround = null;
+        }
+        if (!reader.finished().getAsBoolean()) {
+            throw selection.failure("voxel selection requires a complete source scan", null);
+        }
+    }
+
+    private static double[] bindHeights(PointBatch batch, double[] heights) {
+        if (heights == null || heights.length < batch.size()) {
+            heights = new double[batch.capacity()];
+        }
+        batch.heightAboveGround = heights;
+        return heights;
+    }
+
+    private static boolean keeps(Filter[] filters, int start, int end, PointBatch batch, int point) throws IOException {
+        for (int i = start; i < end; i++) {
+            if (!filters[i].selection.keep(batch, point)) {
+                return false;
             }
-            try (var tiff = openTiff(reader, overwrite);
-                 var support = openSupportTiff(tiff);
-                 var writer = output == null || tiff != null ? null
-                         : new LasWriter(input, reader.channel(), reader.header(), reader.finished(), output,
-                               overwrite, appendHeightAboveGround)) {
-                var raster = rasterGrid == null ? null : new GroundGridWriter(tiff, rasterGrid);
-                var terrain = terrainGrid == null ? null : new TerrainWriter(tiff, terrainGrid, reader.header());
-                long selected = 0;
-                double[] heights = null;
-                for (var batch = reader.reader().readBatch(); batch != null; batch = reader.reader().readBatch()) {
-                    if (hag != null) {
-                        hag.checkInterrupted();
-                        if (heights == null || heights.length < batch.size()) {
-                            heights = new double[batch.capacity()];
-                        }
-                        batch.heightAboveGround = heights;
-                    }
-                    points:
-                    for (int point = 0; point < batch.size(); point++) {
-                        for (var filter : filters) {
-                            if (!filter.selection.keep(batch, point)) {
-                                continue points;
-                            }
-                        }
-                        selected++;
-                        if (writer != null) {
-                            writer.write(batch, point);
-                        } else if (raster != null) {
-                            raster.add(batch, point);
-                        } else if (terrain != null) {
-                            terrain.add(batch, point);
-                        }
-                    }
-                    batch.heightAboveGround = null;
-                }
+        }
+        return true;
+    }
+
+    private Result write(BatchInput reader, BatchReader batches, Filter[] filters, int firstFilter,
+                         boolean overwrite, ResultOutput resultOutput) throws IOException {
+        try (var tiff = openTiff(reader, overwrite);
+             var support = openSupportTiff(tiff);
+             var writer = output == null || tiff != null ? null
+                     : new LasWriter(input, reader.channel(), reader.header(), reader.finished(), output,
+                           overwrite, appendHeightAboveGround)) {
+            var raster = rasterGrid == null ? null : new GroundGridWriter(tiff, rasterGrid);
+            var terrain = terrainGrid == null ? null : new TerrainWriter(tiff, terrainGrid, reader.header());
+            long selected = 0;
+            double[] heights = null;
+            for (var batch = batches.readBatch(); batch != null; batch = batches.readBatch()) {
                 if (hag != null) {
                     hag.checkInterrupted();
-                }
-                var results = new ArrayList<StageStatistics>();
-                for (var filter : filters) {
-                    if (filter.stats != null) {
-                        results.add(new StageStatistics(filter.stage,
-                                filter.stats.stream().map(Accumulator::result).toList()));
+                    if (batch.heightAboveGround == null) {
+                        heights = bindHeights(batch, heights);
                     }
                 }
-                Long pointsBinned = null;
-                if (raster != null) {
-                    raster.prepare(reader.finished().getAsBoolean());
-                    pointsBinned = raster.pointsBinned();
+                for (int point = 0; point < batch.size(); point++) {
+                    if (!keeps(filters, firstFilter, filters.length, batch, point)) {
+                        continue;
+                    }
+                    selected++;
+                    if (writer != null) {
+                        writer.write(batch, point);
+                    } else if (raster != null) {
+                        raster.add(batch, point);
+                    } else if (terrain != null) {
+                        terrain.add(batch, point);
+                    }
                 }
-                var dtm = terrain == null ? null : terrain.prepare(reader.finished().getAsBoolean(), support);
-                OutputFinish finish = tiff != null ? tiff::finish : writer != null ? writer::finish : null;
-                if (support != null) {
-                    finish = () -> {
-                        checkSupportDestinations();
-                        SupportRasterOutput.finish(support, () -> {
-                            // A newly published mask makes aliases on case-insensitive filesystems visible.
-                            checkSupportDestinations();
-                            tiff.publishPrepared();
-                        });
-                    };
-                }
-                if (hag != null && finish != null) {
-                    OutputFinish publish = finish;
-                    finish = () -> {
-                        checkDemOutputAlias();
-                        publish.finish();
-                    };
-                }
-                var result = new Result(reader.header().pointCount(), selected, writer == null ? 0 : writer.pointCount(),
-                        List.copyOf(results), pointsBinned, dtm);
-                resultOutput.publish(result, finish);
-                return result;
+                batch.heightAboveGround = null;
             }
+            if (hag != null) {
+                hag.checkInterrupted();
+            }
+            var results = new ArrayList<StageStatistics>();
+            for (var filter : filters) {
+                if (filter != null && filter.stats != null) {
+                    results.add(new StageStatistics(filter.stage,
+                            filter.stats.stream().map(Accumulator::result).toList()));
+                }
+            }
+            Long pointsBinned = null;
+            if (raster != null) {
+                raster.prepare(reader.finished().getAsBoolean());
+                pointsBinned = raster.pointsBinned();
+            }
+            var dtm = terrain == null ? null : terrain.prepare(reader.finished().getAsBoolean(), support);
+            OutputFinish finish = tiff != null ? tiff::finish : writer != null ? writer::finish : null;
+            if (support != null) {
+                finish = () -> {
+                    checkSupportDestinations();
+                    SupportRasterOutput.finish(support, () -> {
+                        // A newly published mask makes aliases on case-insensitive filesystems visible.
+                        checkSupportDestinations();
+                        tiff.publishPrepared();
+                    });
+                };
+            }
+            if (hag != null && finish != null) {
+                OutputFinish publish = finish;
+                finish = () -> {
+                    checkDemOutputAlias();
+                    publish.finish();
+                };
+            }
+            var result = new Result(reader.header().pointCount(), selected, writer == null ? 0 : writer.pointCount(),
+                    List.copyOf(results), pointsBinned, dtm);
+            resultOutput.publish(result, finish);
+            return result;
         }
     }
 

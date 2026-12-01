@@ -17,6 +17,10 @@ public final class PointBatch {
         records = ByteBuffer.allocate(capacity * header.recordLength()).order(ByteOrder.LITTLE_ENDIAN);
     }
 
+    static PointBatch bounded(LasHeader header, int capacity) {
+        return new PointBatch(header, Math.min(capacity, (8 << 20) / header.recordLength()));
+    }
+
     public int size() {
         return size;
     }

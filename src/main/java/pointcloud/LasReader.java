@@ -26,7 +26,7 @@ public final class LasReader implements AutoCloseable {
         source = FileChannel.open(path);
         try {
             header = new LasHeader(source);
-            batch = new PointBatch(header, Math.min(batchSize, (8 << 20) / header.recordLength()));
+            batch = PointBatch.bounded(header, batchSize);
             decoder = header.compressed() ? new LazDecoder(source, header.pointOffset(), header.pointEnd(),
                     header.pointCount(), header.pointFormat(), header.recordLength(), header.laszip) : null;
         } catch (IOException | RuntimeException e) {

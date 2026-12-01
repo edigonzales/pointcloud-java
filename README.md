@@ -57,6 +57,16 @@ die Punktzahlen und die Statistik der ausgewählten Punkte.
 "$cli" pipeline examples/polygon-ground-crop.json --metadata build/results/polygon-ground-crop.json
 ```
 
+[Voxel-Ausdünnung in Riedholz](examples/voxel-riedholz-ground.json)
+behält aus den gültigen Bodenpunkten je Würfel mit 50 cm Kantenlänge
+den Originalpunkt mit dem kleinsten Abstand zum Zentrum. Die LAS-Ausgabe
+enthält die Gewinner in Dateireihenfolge.
+
+```sh
+./gradlew downloadTestData -Ptile=2019-riedholz
+"$cli" pipeline examples/voxel-riedholz-ground.json --laz-workers 4 --metadata build/results/voxel-riedholz-ground.json
+```
+
 [Polygon-Ground-Grid](examples/polygon-ground-grid.json) rastert die
 Bodenpunkte im L-Perimeter in ein 200 × 200-Zellen-GeoTIFF mit 1 m Zellbreite.
 Die vier Bänder enthalten minimale, maximale und mittlere Höhe sowie

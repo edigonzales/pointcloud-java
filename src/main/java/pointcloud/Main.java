@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.Consumer;
 
 public final class Main {
     private Main() {}
@@ -81,7 +82,7 @@ public final class Main {
                 return 0;
             }
             if (args.length >= 2 && args[0].equals("pipeline")) {
-                pipeline(args, out, inputs);
+                pipeline(args, out, inputs, diagnostics ? err::println : null);
                 return 0;
             }
             throw new IllegalArgumentException("Invalid command. Run pointcloud --help.");
@@ -174,7 +175,8 @@ public final class Main {
         }
     }
 
-    private static void pipeline(String[] args, PrintStream out, Pipeline.InputFactory inputs) throws IOException {
+    private static void pipeline(String[] args, PrintStream out, Pipeline.InputFactory inputs,
+                                 Consumer<String> diagnostics) throws IOException {
         Path config = Path.of(args[1]);
         Path metadata = null;
         boolean overwrite = false;
@@ -211,9 +213,9 @@ public final class Main {
             out.println(Pipeline.JSON.toJson(pipeline.run(batchSize, overwrite, inputs, (result, finish) -> {
                 checkSupportConfigAlias(pipeline, config);
                 Pipeline.publishOutput(result, finish);
-            })));
+            }, diagnostics)));
         } else {
-            runWithMetadata(pipeline, config, metadata, batchSize, overwrite, inputs);
+            runWithMetadata(pipeline, config, metadata, batchSize, overwrite, inputs, diagnostics);
         }
     }
 
@@ -225,7 +227,8 @@ public final class Main {
     }
 
     private static void runWithMetadata(Pipeline pipeline, Path config, Path metadata, int batchSize,
-                                        boolean overwrite, Pipeline.InputFactory inputs) throws IOException {
+                                        boolean overwrite, Pipeline.InputFactory inputs,
+                                        Consumer<String> diagnostics) throws IOException {
         checkMetadata(metadata, pipeline, config, overwrite);
         if (pipeline.output() != null && Pipeline.destinationsOverlap(pipeline.output(), metadata)) {
             throw new IOException("Output and metadata destinations must be separate files: "
@@ -237,7 +240,7 @@ public final class Main {
             pipeline.run(batchSize, overwrite, inputs, (result, finish) -> {
                 Files.writeString(temporary, Pipeline.JSON.toJson(result) + System.lineSeparator());
                 publishWithMetadata(temporary, metadata, pipeline, config, overwrite, finish);
-            });
+            }, diagnostics);
         } finally {
             Files.deleteIfExists(temporary);
         }

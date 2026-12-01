@@ -102,6 +102,7 @@ Punktformat geprüft.
 | `filters.crop` | Genau eine Geometrieoption. `bounds` als `([xmin,xmax],[ymin,ymax])` mit optionalem dritten Z-Intervall oder `polygon` als einzelnes 2D-WKT-Polygon. Grenzen sind inklusiv. `outside: true` invertiert die Auswahl. |
 | `filters.expression` | `expression` enthält Dimensionsvergleiche mit endlichen Dezimalliteralen. Unterstützt sind `== != < <= > >=`, `!`, `&&`, `\|\|` und Klammern. Negation bindet vor UND, UND vor ODER. |
 | `filters.decimation` | Ganzzahlige `step` (Standard 1), `offset` (Standard 0) und exklusives `limit` (optional). Zählung ab 0 über die Eingabe dieser Stage. |
+| `filters.voxelcenternearestneighbor` | Positive, endliche XYZ-Kantenlänge `cell` (Standard 1,0) in den Koordinateneinheiten der Eingabe. [Voxel-Ausdünnung](#voxel-ausdünnung) |
 | `filters.hag_dem` | `raster` für ein lokales GeoTIFF. Erzeugt `HeightAboveGround` für nachfolgende Ausdrücke, Statistiken und Raster. [Weitere Optionen](#höhe-über-grund) |
 | `filters.stats` | `dimensions` als kommaseparierte Liste der verfügbaren Dimensionen. Optional `count: "Classification"`. |
 | `writers.las` | `filename` endet auf `.las`, `forward: "all"`, `compression: false` (Standard). `extra_dims: "all"` reicht die Originalrecords durch. Für den Export von `HeightAboveGround` siehe [LAS-Export](#las-export-der-höhe-über-grund). |
@@ -150,6 +151,36 @@ Punkte. `--laz-workers` wählt die maximale Zahl der LAZ-Decoder-Worker
 `--batch-size` wählt die Batchgrösse für die serielle Verarbeitung.
 `--overwrite` erlaubt das Ersetzen vorhandener Ziele.
 `pointcloud --diagnostics ...` aktiviert Stacktraces.
+
+### Voxel-Ausdünnung
+
+Pro belegtem XYZ-Würfel bleibt der Originalrecord mit dem kleinsten
+quadrierten Abstand zum Zentrum. Bei Gleichstand gewinnt der erste
+Punkt in Dateireihenfolge. Das Gitter beginnt beim kleinsten X, Y und Z
+der Punkte, die die Stage erreichen. Ein vorgängiger Crop oder
+Klassenfilter ändert damit gegebenenfalls Gitterursprung und Auswahl.
+Separat zugeschnittene Kacheln können unterschiedliche Gitter haben.
+Das [Riedholz-Beispiel](../examples/voxel-riedholz-ground.json) schränkt
+die Anwendung auf gültige Bodenpunkte ein.
+
+Java wählt nach der Regel von PDAL 2.10.2 und gibt die Gewinner in
+Dateireihenfolge an die weitere Pipeline. PDAL gibt in Reihenfolge der
+Voxelindizes Y, X und Z aus. Die Reihenfolge wirkt sich bei nachfolgender
+`filters.decimation` aus. Der PDAL-Referenzlauf benötigt `--nostream`.
+[PDAL-Quellcode](https://github.com/PDAL/PDAL/blob/2.10.2/filters/VoxelCenterNearestNeighborFilter.cpp#L57-L102)
+
+Pro Pipeline ist eine Voxel-Stage zulässig. Sie liest die Datei zweimal
+und hält bis zu eine Million Gewinner mit zusammen höchstens 128 MiB
+Punktdaten im Speicher. Das Limit umfasst die aufbewahrten Rohrecords
+und gegebenenfalls deren zuvor berechnete Höhen über Grund. Die
+Indexstruktur und die Reader-Puffer benötigen zusätzlichen Speicher.
+Grenzüberschreitungen und nicht darstellbare Indizes oder Abstände
+ergeben einen Stagefehler. `pointsRead` zählt die Quelle einmal und
+die Statistik vor der Stage wird einmal erhoben. `--diagnostics` meldet
+die Zeiten der beiden Durchläufe und der anschliessenden Ausgabe auf
+stderr.
+
+### Veröffentlichung der Ergebnisse
 
 Mit `--metadata` schreibt die CLI zuerst das JSON in eine temporäre Datei.
 Sie veröffentlicht die Metadaten vor der LAS- oder GeoTIFF-Datei.

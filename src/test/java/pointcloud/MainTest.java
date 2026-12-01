@@ -106,6 +106,42 @@ class MainTest {
     }
 
     @Test
+    void voxelPipelineKeepsDecimationAndStatisticsInOrderAcrossLazChunks(@TempDir Path temp) throws IOException {
+        Path source = Path.of("src/test/resources/las/chunks.laz");
+        for (String workers : List.of("1", "4")) {
+            Path target = temp.resolve(workers + ".las");
+            Path metadata = temp.resolve(workers + ".json");
+            Path config = writePipeline(temp.resolve("pipeline-" + workers + ".json"), source, target, """
+                    {"type":"filters.decimation","step":5000},
+                    {"type":"filters.stats","dimensions":"X"},
+                    {"type":"filters.voxelcenternearestneighbor","cell":150},
+                    {"type":"filters.stats","dimensions":"X"},
+                    {"type":"filters.decimation","step":2,"offset":1},
+                    """);
+            var errors = new ByteArrayOutputStream();
+            assertEquals(0, Main.run(pipelineArguments(config, metadata, List.of("--laz-workers", workers,
+                            "--batch-size", "2")), new PrintStream(new ByteArrayOutputStream()),
+                    new PrintStream(errors)), errors::toString);
+        }
+
+        Path serial = temp.resolve("1.las");
+        String stats = Files.readString(temp.resolve("1.json"));
+        assertEquals(-1, Files.mismatch(serial, temp.resolve("4.las")));
+        assertEquals(stats, Files.readString(temp.resolve("4.json")));
+        var result = Pipeline.JSON.fromJson(stats, Pipeline.Result.class);
+        assertEquals(50_003, result.pointsRead());
+        assertEquals(2, result.pointsSelected());
+        assertEquals(2, result.pointsWritten());
+        assertEquals(List.of(11L, 4L), result.statistics().stream()
+                .map(stage -> stage.dimensions().getFirst().count()).toList());
+        var records = LasIoTest.bytes(serial);
+        int start = records.getInt(96);
+        int width = records.getChar(105);
+        assertEquals(20_000, records.getInt(start));
+        assertEquals(50_000, records.getInt(start + width));
+    }
+
+    @Test
     void writesRequestedBinsWithoutChangingOtherMetadataFields(@TempDir Path temp) throws IOException {
         var input = LasIoTest.fixture(8, "las");
         Path config = Files.writeString(temp.resolve("pipeline.json"), """
@@ -147,6 +183,25 @@ class MainTest {
         assertTrue(error.contains("LAZ chunk processing failed") && error.contains("corrupt"), error);
         assertFalse(Files.exists(target));
         assertFalse(Files.exists(metadata));
+        try (var entries = Files.list(temp)) {
+            assertFalse(entries.anyMatch(path -> path.getFileName().toString().endsWith(".part")));
+        }
+    }
+
+    @Test
+    void corruptLazInAVoxelPipelinePreservesExistingLasAndMetadata(@TempDir Path temp) throws IOException {
+        var bytes = LasIoTest.bytes(Path.of("src/test/resources/las/chunks.laz"));
+        Path input = Files.write(temp.resolve("bad-count.laz"), bytes.putInt(107, 50_002).array());
+        Path previous = LasIoTest.fixture(8, "las");
+        Path target = Files.copy(previous, temp.resolve("result.las"));
+        Path metadata = Files.writeString(temp.resolve("metadata.json"), "previous metadata");
+        Path config = writePipeline(temp.resolve("pipeline.json"), input, target, """
+                {"type":"filters.voxelcenternearestneighbor"},
+                """);
+        String error = assertPipelineError(config, metadata, "--overwrite", "--laz-workers", "4");
+        assertTrue(error.contains("corrupt"), error);
+        assertEquals(-1, Files.mismatch(previous, target));
+        assertEquals("previous metadata", Files.readString(metadata));
         try (var entries = Files.list(temp)) {
             assertFalse(entries.anyMatch(path -> path.getFileName().toString().endsWith(".part")));
         }

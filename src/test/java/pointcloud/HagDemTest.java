@@ -84,6 +84,36 @@ class HagDemTest {
         assertOriginalRecords(input, target, 1, 2, 4);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void voxelPipelinePreservesTheHagStagePosition(boolean hagFirst) throws Exception {
+        Path input = points(2056, coordinates());
+        Path dem = dem(input, NODATA, new double[]{701, 710, 702, 703});
+        Path target = temp.resolve("voxel-hag.las");
+        String height = hag(dem, "");
+        String voxel = """
+                {"type":"filters.voxelcenternearestneighbor","cell":5}
+                """;
+        String predicate = """
+                {"type":"filters.expression","expression":"HeightAboveGround != -1"}
+                """;
+        String sink = las(target, HAG_DOUBLE);
+        var pipeline = hagFirst ? pipeline(input, height, predicate, STATISTICS, voxel, STATISTICS, sink)
+                : pipeline(input, voxel, height, predicate, STATISTICS, sink);
+        var result = pipeline.run(2, false);
+        assertEquals(5, result.pointsRead());
+        assertEquals(3, result.pointsWritten());
+        assertEquals(3, result.statistics().getLast().dimensions().getFirst().count());
+        var before = LasIoTest.bytes(input);
+        var after = LasIoTest.bytes(target);
+        if (hagFirst) {
+            assertEquals(4, result.statistics().getFirst().dimensions().getFirst().count());
+            assertHagRecords(before, after, new double[]{0, 3, 9}, 0, 2, 4);
+        } else {
+            assertHagRecords(before, after, new double[]{3, -2, 9}, 2, 3, 4);
+        }
+    }
+
     @Test
     void appendsHagAfterExistingAttributesAndRetainsVlrAndEvlrContents() throws Exception {
         Path input = appendOpaqueTail(points(2056, coordinates()), 256);
