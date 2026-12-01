@@ -1,8 +1,5 @@
 package pointcloud;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonObject;
-
 import java.io.PrintStream;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -215,25 +212,13 @@ public final class Main {
         }
         checkSupportConfigAlias(pipeline, config);
         if (metadata == null) {
-            out.println(metadataJson(pipeline.run(batchSize, overwrite, inputs, (result, finish) -> {
+            out.println(Pipeline.JSON.toJson(pipeline.run(batchSize, overwrite, inputs, (result, finish) -> {
                 checkSupportConfigAlias(pipeline, config);
                 Pipeline.publishOutput(result, finish);
             }, diagnostics, lazWorkers)));
         } else {
             runWithMetadata(pipeline, config, metadata, batchSize, overwrite, inputs, diagnostics, lazWorkers);
         }
-    }
-
-    private static String metadataJson(Pipeline.Result result) {
-        if (result.pointsBinned() != null || result.dtm() != null || !result.statistics().isEmpty()) {
-            return Pipeline.JSON.toJson(result);
-        }
-        var metadata = new JsonObject();
-        metadata.addProperty("pointsRead", result.pointsRead());
-        metadata.addProperty("pointsSelected", result.pointsSelected());
-        metadata.addProperty("pointsWritten", result.pointsWritten());
-        metadata.add("statistics", new JsonArray());
-        return Pipeline.JSON.toJson(metadata);
     }
 
     private static void checkSupportConfigAlias(Pipeline pipeline, Path config) throws IOException {
@@ -255,7 +240,7 @@ public final class Main {
         Path temporary = Files.createTempFile(metadata.getParent(), ".pointcloud-meta-", ".part");
         try {
             pipeline.run(batchSize, overwrite, inputs, (result, finish) -> {
-                Files.writeString(temporary, metadataJson(result) + System.lineSeparator());
+                Files.writeString(temporary, Pipeline.JSON.toJson(result) + System.lineSeparator());
                 publishWithMetadata(temporary, metadata, pipeline, config, overwrite, finish);
             }, diagnostics, lazWorkers);
         } finally {

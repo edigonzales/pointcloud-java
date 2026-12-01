@@ -2145,3 +2145,28 @@ Die Einfachheitsprüfung übernimmt den kleinen CLI-Pfad.
   und `.cache/copc-jvm/acceptance.log`.
 
 [COPC-Optimierung auf der Standard-JVM](experiments.md#copc-optimierung-auf-der-standard-jvm)
+
+## Rückbau des zusätzlichen Metadatenpfads
+
+1. Dezember 2026. Basis `e3b6e97`. Die CLI verwendet für
+Standardausgabe und `--metadata` wieder die gemeinsame
+Gson-Serialisierung aus `ac5becf`. Der zusätzliche Pfad für
+reine Punktzahlen und sein direkter Vergleichstest entfallen.
+Die Realdatenmessungen ergaben je nach Fenster und Workerzahl
+kleine oder schwankende Wandzeitgewinne. Der Messbericht und die
+Rohmessungen bleiben zur Einordnung erhalten.
+
+- `./gradlew --offline clean check installDist` bestand mit
+  Temurin 25.0.3+9 und Gradle 9.9.1. Alle 275 Produkttests
+  bestanden in 2,565 s summierter Suitezeit.
+- Die unabhängige PDAL-2.10.2-Produktsuite verglich 496’586
+  Rohrecords bytegenau. SIGTERM ergab Exit 143 ohne
+  veröffentlichte oder temporäre Ausgabe.
+- Die COPC-Abnahme bestand für Autzen, St. Gallen XY und
+  St. Gallen XYZ. Alle zwölf Java-Läufe mit Vollscan oder
+  Index und je einem oder vier Workern lieferten bytegleiche
+  LAS- und JSON-Dateien zur vorhandenen Referenz aus der
+  Standard-JVM-Abnahme. Die Laufprotokolle und der direkte
+  Dateivergleich stehen unter `.cache/copc-jvm/rollback`.
+
+[Messungen zum Metadatenpfad](experiments.md#copc-optimierung-auf-der-standard-jvm)
