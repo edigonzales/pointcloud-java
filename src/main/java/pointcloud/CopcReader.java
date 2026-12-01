@@ -47,23 +47,24 @@ final class CopcReader {
                 diagnostics.accept("COPC bounds: chunks=" + index.chunkIds().length + " points="
                         + index.candidatePoints() + " bytes=" + index.candidateBytes());
             }
+            var rawBounds = bounds == null ? null : bounds.raw(header);
             Pipeline.BatchInput source;
             if (index.chunkIds().length == 0) {
                 source = new Pipeline.BatchInput(header, channel, () -> null, () -> true, channel);
             } else if (capacity > 0) {
                 source = ParallelLazReader.openChunks(channel, header, index.chunkIds().length, index.chunkIds(),
-                        index.candidatePoints(), capacity, workers, table);
+                        index.candidatePoints(), capacity, workers, table, rawBounds);
             } else {
                 var batch = PointBatch.bounded(header, batchSize);
                 var decoder = ParallelLazReader.decoder(channel, header, table);
-                var serial = new SerialChunks(decoder, batch, index.chunkIds());
+                var serial = new SerialChunks(decoder, batch, index.chunkIds(), rawBounds);
                 source = new Pipeline.BatchInput(header, channel, serial::readBatch, serial::finished, () -> {
                     try (channel; decoder) {
                         // Release the compressed data mapping before closing the channel.
                     }
                 });
             }
-            var reader = new CopcReader(source.reader(), bounds);
+            var reader = new CopcReader(source.reader());
             return new Pipeline.BatchInput(header, channel, reader::readBatch, source.finished(), source,
                     () -> reader.emitted);
         } catch (IOException | RuntimeException | Error failure) {
@@ -77,12 +78,10 @@ final class CopcReader {
     }
 
     private final Pipeline.BatchReader source;
-    private final Bounds bounds;
     private long emitted;
 
-    private CopcReader(Pipeline.BatchReader source, Bounds bounds) {
+    private CopcReader(Pipeline.BatchReader source) {
         this.source = source;
-        this.bounds = bounds;
     }
 
     private PointBatch readBatch() throws IOException {
@@ -92,19 +91,6 @@ final class CopcReader {
                 var batch = source.readBatch();
                 if (batch == null) {
                     return null;
-                }
-                if (bounds != null) {
-                    int kept = 0;
-                    int length = batch.header.recordLength();
-                    for (int point = 0; point < batch.size; point++) {
-                        if (bounds.contains(batch, point)) {
-                            if (kept != point) {
-                                batch.copyRecord(point, batch.records.array(), kept * length);
-                            }
-                            kept++;
-                        }
-                    }
-                    batch.size = kept;
                 }
                 if (batch.size != 0) {
                     emitted += batch.size;
@@ -136,14 +122,16 @@ final class CopcReader {
         private final LazDecoder decoder;
         private final PointBatch batch;
         private final int[] chunks;
+        private final LazDecoder.RawBounds bounds;
         private int next;
         private int current;
         private long remaining;
 
-        SerialChunks(LazDecoder decoder, PointBatch batch, int[] chunks) {
+        SerialChunks(LazDecoder decoder, PointBatch batch, int[] chunks, LazDecoder.RawBounds bounds) {
             this.decoder = decoder;
             this.batch = batch;
             this.chunks = chunks;
+            this.bounds = bounds;
         }
 
         PointBatch readBatch() throws IOException {
@@ -161,7 +149,7 @@ final class CopcReader {
                 if ((point & 1023) == 0) {
                     checkInterrupted();
                 }
-                if (!decoder.read(batch.records)) {
+                if (!decoder.read(batch.records, bounds)) {
                     throw new IOException("Early EOF in chunk " + current);
                 }
             }
@@ -169,7 +157,7 @@ final class CopcReader {
             if (remaining == 0 && decoder.read(batch.records)) {
                 throw new IOException("Wrong point count in chunk " + current);
             }
-            batch.size = size;
+            batch.size = batch.records.position() / batch.header.recordLength();
             return batch;
         }
 

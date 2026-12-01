@@ -2615,3 +2615,123 @@ PDAL benötigt eine passende PROJ-Datenbank. Ohne
 `--benchmark-csv` läuft nur die Korrektheitsabnahme. Das Benchmarkskript
 prüft die erzeugten LAS-Dateien nach jeder Messung gegen die
 abgenommenen Rohrecords.
+
+### Laufzeitkosten und Optimierung der COPC-Abfrage
+
+1. Dezember 2026. Basis `259f158`, Apple M1, Temurin 25.0.3+9 und
+PDAL 2.10.2. Der PDAL-Leser dekodiert alle Attribute der Kandidaten
+mit LazPerf. Für jeden Treffer lädt er die Dimensionen und schreibt
+bei LAS-Ausgabe daraus einen Record. Das XY-Fenster in St. Gallen
+enthält 3’471’709 Kandidaten und 1’528’505 Treffer. XYZ reduziert
+das auf 2’950’605 Kandidaten und 106’001 Treffer. Die Kandidatenzahl
+ist damit für XY rund 18 % höher, die Trefferzahl rund 14,4-mal so hoch.
+[PDAL-Dekodierung](https://github.com/PDAL/PDAL/blob/2.10.2/io/private/copc/Tile.cpp#L54-L70)
+· [Punktprüfung](https://github.com/PDAL/PDAL/blob/2.10.2/io/CopcReader.cpp#L766-L812)
+
+| PDAL St. Gallen, vier Worker | Wandmedian LAS | Wandmedian `writers.null` |
+| --- | ---: | ---: |
+| XY | 0,647 s | 0,472 s |
+| XYZ | 0,361 s | 0,358 s |
+
+In fünf rotierenden Runden mit einminütiger Last von 1,67–1,80
+kostete XY mit `writers.null` gepaart 0,114 s mehr. Die LAS-Ausgabe
+erhöhte die Wandzeit gepaart um 0,164 s bei XY und 0,004 s bei XYZ.
+Reader und Writer überlappen. Die Zahlen zeigen den Effekt auf
+die vollständige Pipeline. Die Messdaten stehen in
+`.cache/copc/pdal-sink-probe.csv`.
+
+Die Java-Kandidaten wurden einzeln und zusammen gebaut. Die
+Bounds-Prüfung im Decoder spart das Packen und Kopieren verworfener
+Rohrecords. Die Rückgabe des vorhandenen Punktzustands im
+POINT14-Decoder spart pro Punkt eine Kopie und Allokation. Der
+blockweise LAS-Writer ergab in St. Gallen XY 0,911 s gegenüber
+0,901 s der Basis. In der ersten Messreihe bei Last 7,00–9,13 lagen
+seine CPU-Werte ebenfalls nahe an der Basis.
+
+In einem separaten JFR-Profil von acht aufeinanderfolgenden Java-
+Läufen für St. Gallen XYZ lagen 541 von 1’094 Samples (49,45 %)
+direkt in `ArithmeticDecoder.decodeSymbol`. Die Punktprüfung
+erfolgt nach der Entropiedekodierung. Auch verworfene Punkte
+tragen zu deren Zustand bei. Das Profil liegt in
+`.cache/copc-perf/stgallen-xyz.jfr`.
+
+Ein selektiver XYZ-Vorlauf wurde anhand der Treffer pro Chunk
+abgeschätzt. In Autzen tragen alle 10 Kandidatenchunks Treffer bei,
+in St. Gallen XY decken die 169 von 174 treffenden Chunks bereits
+99,95 % der komprimierten Kandidatenbytes ab. In St. Gallen XYZ tragen
+38 von 75 Chunks Treffer bei und decken 48,18 % der Kandidatenbytes ab.
+Da die Geometrielayer allein schon rund 56 % der XYZ-Kandidatenbytes
+ausmachen, liegt selbst dort die Summe aus Geometrie-Vorlauf und
+vollständigem Lesen der treffenden Chunks über einem Durchlauf.
+
+### Vergleich der Laufzeiten
+
+Je fünf rotierende Runden mit frischen Prozessen, warmen Dateicaches,
+vier Workern und `-Xmx512m` für Java. Jede Variante erzeugte dieselben
+LAS-Rohrecords. Die Java-Ausgaben und JSON-Metadaten waren bytegleich,
+bei PDAL wurde das Multiset der Rohrecords verglichen. Die einminütige
+Systemlast lag zwischen 8,69 und 10,81. Projektbuilds und andere
+Projektbenchmarks liefen ausserhalb der Messung.
+
+| Variante | Autzen in s | St. Gallen XY in s | St. Gallen XYZ in s |
+| --- | ---: | ---: | ---: |
+| Java `259f158` | 0,392 | 0,930 | 0,900 |
+| Java mit Rohgrenzen und POINT14-Wiederverwendung | 0,373 | 0,920 | 0,876 |
+| Java mit zusätzlicher Symbolvorhersage | 0,334 | 0,942 | 0,909 |
+| Optimiertes Java mit AOT-Cache | 0,264 | 0,694 | 0,644 |
+| Optimiertes Java mit AOT-Cache und C1 | 0,209 | 0,736 | 0,671 |
+| Oracle GraalVM Native Image | 0,107 | 0,583 | 0,533 |
+| PDAL 2.10.2 | 0,164 | 0,738 | 0,423 |
+
+Die Tabelle zeigt Wandzeitmediane. Rohgrenzen und Wiederverwendung
+senken die Prozess-CPU-Mediane gegenüber der Basis von
+1,68 / 4,04 / 3,88 s auf 1,51 / 3,79 / 3,57 s.
+Die höchste Spitzen-RSS sinkt von 167,5 / 273,3 / 273,0 MiB auf
+143,3 / 206,3 / 202,2 MiB. Das ergibt einen kleineren Wandzeitgewinn
+als die Laufzeitvarianten. Der Kandidat mit Symbolvorhersage prüft
+das zuletzt dekodierte Symbol zuerst gegen sein aktuelles
+arithmetisches Intervall. Der Autzen-Gewinn hält in St. Gallen
+bei Wandzeit und CPU insgesamt nicht.
+
+Der AOT-Cache wurde mit einem St. Galler XY-Lauf unter Temurin
+25.0.3+9 trainiert. Er enthält Daten für den jeweiligen JDK-Build
+und die Klassenpfade der installierten Distribution. Die JVM-
+Schalter sind `-XX:AOTMode=record` mit `-XX:AOTConfiguration`,
+danach `-XX:AOTMode=create` und `-XX:AOTCache`. Die Messprozesse
+laden ihn mit `-XX:AOTMode=on`. C1 setzt zusätzlich
+`-XX:TieredStopAtLevel=1`.
+
+Die native Variante verwendet Oracle GraalVM 25.6.5.1, O2,
+Serial GC und den nativen ARM64-Befehlssatz. Zwei O3-Builds
+blieben lange in der interprozeduralen Compileranalyse und wurden
+abgebrochen. Der O2-Build mit ausgeschaltetem AOT-Priority-Inlining
+war nach rund 91 s beendet. Die native Abnahme umfasst die drei
+COPC-LAS-Profile. Das Binary belegt rund 34,3 MB und benutzt
+die vom Builder daneben abgelegten JDK-Bibliotheken.
+
+In fünf weiteren Native/PDAL-Paaren je Fenster bei einer Last von
+4,32–4,58 betrugen die Mediane in Autzen 0,108/0,161 s, in St. Gallen
+XY 0,503/0,639 s und in St. Gallen XYZ 0,445/0,361 s.
+In der ursprünglichen COPC-Abnahme war PDAL in Autzen bereits
+bei 0,107 s. Bei St. Gallen XYZ bleibt im Wiederholungslauf
+eine Differenz von 0,084 s. Ein separates St. Galler Fenster ohne
+Kandidaten mit `writers.null` misst Prozessstart, Reader-Aufbau
+und Metadaten zusammen. Die Mediane lagen bei 0,167 s für
+Java, 0,116 s mit AOT-Cache, 0,015 s für Native und 0,050 s
+für PDAL.
+
+```sh
+./gradlew installDist
+product_cp=$(printf '%s\n' build/install/pointcloud/lib/*.jar | paste -sd ':' -)
+mkdir -p .cache/copc-native
+"$graal/bin/native-image" -J-Xmx8g -O2 -march=native --gc=serial \
+  -H:ConfigurationFileDirectories=experiments/native-image \
+  -H:+UnlockExperimentalVMOptions -H:-AOTPriorityInline -H:-UnlockExperimentalVMOptions \
+  -cp "$product_cp" -o .cache/copc-native/pointcloud pointcloud.Main
+.cache/copc-native/pointcloud -Xmx512m pipeline examples/copc-stgallen.json --laz-workers 4
+```
+
+Einzelwerte, CPU, RSS und Last pro Lauf stehen in
+`.cache/copc-perf/jvm.csv`, `.cache/copc-perf/final.csv` und
+`.cache/copc-perf/native-repeat.csv`. Die Messung ohne Kandidaten
+steht in `.cache/copc-perf/empty-query.log`.

@@ -165,8 +165,10 @@ ergibt eine reguläre leere Auswahl.
 Der Reader gleicht den Index mit der LASzip-Chunktabelle ab. Die
 Hierarchie ist auf 64 MiB begrenzt, für die Chunktabelle gilt die
 Million-Chunks-Grenze. Berührende Knoten sind Kandidaten. Der Reader
-dekodiert die gewählten Chunks in physischer Dateireihenfolge und
-prüft die XYZ-Koordinaten gegen die exakten Grenzen. Zu grosse
+dekodiert die gewählten Chunks in physischer Dateireihenfolge.
+Die exakten Grenzen werden einmal mit der LAS-Skalierung samt
+Double-Rundung auf ganzzahlige Rohkoordinaten abgebildet. Der
+Decoder prüft diese vor dem Packen der Treffer als LAS-Records. Zu grosse
 Parallel-Chunks werden seriell in den üblichen begrenzten Batches
 gelesen. EOF bestätigt das erfolgreiche Lesen der gewählten Chunks.
 

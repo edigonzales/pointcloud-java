@@ -127,6 +127,32 @@ class CopcReaderTest {
     }
 
     @Test
+    void rawBoundsUseExactlyTheScaledLasRounding() throws IOException {
+        var bytes = LasIoTest.bytes(LasIoTest.fixture(8, "las"));
+        bytes.putDouble(131, 0.1).putDouble(155, -100.0);
+        bytes.putDouble(139, 1).putDouble(163, 1e16);
+        Path file = Files.write(temp.resolve("quantization.las"), bytes.array());
+        try (var channel = FileChannel.open(file)) {
+            var header = new LasHeader(channel);
+            double x = header.coordinate(0, -17);
+            var tied = new Bounds(x, x, 1e16, 1e16, 0, 0, false).raw(header);
+            assertEquals(-17, tied.minX());
+            assertEquals(-17, tied.maxX());
+            assertEquals(-1, tied.minY());
+            assertEquals(1, tied.maxY());
+            assertEquals(Integer.MIN_VALUE, tied.minZ());
+            assertEquals(Integer.MAX_VALUE, tied.maxZ());
+
+            double max = header.coordinate(0, Integer.MAX_VALUE);
+            var edge = new Bounds(max, max, 1e16, 1e16, 0, 0, false).raw(header);
+            assertEquals(Integer.MAX_VALUE, edge.minX());
+            assertEquals(Integer.MAX_VALUE, edge.maxX());
+            var empty = new Bounds(Math.nextUp(x), Math.nextUp(x), 1e16, 1e16, 0, 0, false).raw(header);
+            assertTrue(empty.minX() > empty.maxX());
+        }
+    }
+
+    @Test
     void voxelPipelineKeepsStatisticsAndOrderAcrossBothReaderPasses() throws IOException {
         Path expected = temp.resolve("baseline-voxel.las");
         Path output = temp.resolve("indexed-voxel.las");

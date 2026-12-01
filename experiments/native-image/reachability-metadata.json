@@ -18,6 +18,14 @@
         {
           "name": "statistics",
           "parameterTypes": []
+        },
+        {
+          "name": "pointsBinned",
+          "parameterTypes": []
+        },
+        {
+          "name": "dtm",
+          "parameterTypes": []
         }
       ]
     },
@@ -63,6 +71,40 @@
         },
         {
           "name": "variance",
+          "parameterTypes": []
+        },
+        {
+          "name": "bins",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "pointcloud.Pipeline$TerrainStatistics",
+      "methods": [
+        {
+          "name": "supportPoints",
+          "parameterTypes": []
+        },
+        {
+          "name": "cellsCovered",
+          "parameterTypes": []
+        },
+        {
+          "name": "cellsNoData",
+          "parameterTypes": []
+        },
+        {
+          "name": "cellsFilledNearest",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "pointcloud.Pipeline$OmitNull",
+      "methods": [
+        {
+          "name": "<init>",
           "parameterTypes": []
         }
       ]

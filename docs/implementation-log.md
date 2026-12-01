@@ -2082,3 +2082,36 @@ und ihrer Quantisierung orientiert.
   unter `.cache/copc/timings.csv` und `.cache/copc/benchmark.log`.
 
 [COPC-Realdatenvergleich](experiments.md#lokale-copc-ausschnitte-gegen-pdal-2102)
+
+## Laufzeitoptimierung für COPC-Ausschnitte
+
+1. Dezember 2026. Basis `259f158`. Der Decoder verwendet die einmal
+berechneten Rohgrenzen und packt nur Treffer. Ein vollständiger
+Chunkdurchlauf bleibt Voraussetzung für das verifizierte Ende.
+Der POINT14-Decoder verwendet seinen vorhandenen Punktzustand
+als kurzlebiges Ergebnis. Damit entfällt eine Kopie pro dekodiertem
+Punkt. Die Einfachheitsprüfung entfernt den separat erprobten
+Block-Writer und die Symbolvorhersage aus dem Produktkandidaten.
+
+- `./gradlew --offline clean check installDist` bestand mit Temurin
+  25.0.3+9 und Gradle 9.9.1 auf dem M1. Alle 275 Produkttests
+  bestanden in 5,889 s summierter Suitezeit. Der direkte
+  Grenztest deckt Double-Rundung, mehrere Rohwerte mit gleichem
+  skaliertem Wert, die grösste Rohkoordinate und leere Intervalle ab.
+- `check-real-data.py` bestand gegen PDAL 2.10.2 mit 496’586
+  bytegleich geprüften Rohrecords und unverändertem Abbruchverhalten.
+  `check-copc.py` bestätigte die drei Ausschnitte mit je einem
+  und vier Workern. `check-full-records.py` verglich alle
+  39’707’187 Autzen- und St. Galler Rohrecords in physischer
+  Reihenfolge gegen die Baseline, je mit einem und vier Workern.
+  Die Protokolle liegen unter `.cache/copc-perf`.
+- Die 105 End-to-End-Messungen bestätigen den geringeren
+  CPU-Aufwand und Spitzen-RSS im optimierten JVM-Produkt.
+  AOT und Native Image wurden separat gemessen. Die drei
+  abgenommenen nativen COPC-Profile lieferten bytegleiche LAS-
+  und JSON-Daten. 30 Wiederholungsmessungen für Native und PDAL
+  bestätigten bei geringerer Systemlast das Profil. Die
+  Laufzeitaufteilung von PDAL und die verbliebene Lücke bei
+  St. Gallen XYZ stehen im Messbericht.
+
+[COPC-Laufzeitkosten und Optimierung](experiments.md#laufzeitkosten-und-optimierung-der-copc-abfrage)

@@ -47,7 +47,7 @@ final class ParallelLazReader implements Closeable {
                 channel.close();
                 return Pipeline.openSequential(path, batchSize);
             }
-            return openChunks(channel, header, chunks, null, header.pointCount(), capacity, workers, sharedTable);
+            return openChunks(channel, header, chunks, null, header.pointCount(), capacity, workers, sharedTable, null);
         } catch (IOException | RuntimeException | Error failure) {
             try {
                 channel.close();
@@ -59,9 +59,10 @@ final class ParallelLazReader implements Closeable {
     }
 
     static Pipeline.BatchInput openChunks(FileChannel channel, LasHeader header, int chunks, int[] selected,
-                                          long points, int capacity, int workers, LazDecoder.ChunkTable table) {
+                                          long points, int capacity, int workers, LazDecoder.ChunkTable table,
+                                          LazDecoder.RawBounds bounds) {
         var reader = new ParallelLazReader(channel, header, chunks, selected, points, capacity,
-                Math.min(workers, chunks), table);
+                Math.min(workers, chunks), table, bounds);
         return new Pipeline.BatchInput(header, channel, reader::readBatch, reader::finished, reader);
     }
 
@@ -87,7 +88,7 @@ final class ParallelLazReader implements Closeable {
                 h.pointFormat(), h.recordLength(), h.laszip, table);
     }
 
-    private static void decode(LazDecoder decoder, int index, PointBatch batch) throws IOException {
+    private DecodedChunk decode(LazDecoder decoder, int index, PointBatch batch) throws IOException {
         decoder.startChunk(index);
         int points = Math.toIntExact(decoder.chunk(index).points());
         batch.records.clear().limit(points * batch.header.recordLength());
@@ -95,17 +96,19 @@ final class ParallelLazReader implements Closeable {
             if ((i & 1023) == 0 && Thread.currentThread().isInterrupted()) {
                 throw new InterruptedIOException("LAZ chunk decoding cancelled");
             }
-            if (!decoder.read(batch.records)) {
+            if (!decoder.read(batch.records, bounds)) {
                 throw new IOException("Early EOF in chunk " + index);
             }
         }
         if (decoder.read(batch.records)) {
             throw new IOException("Wrong point count in chunk " + index);
         }
-        batch.size = points;
+        batch.size = batch.records.position() / header.recordLength();
+        return new DecodedChunk(batch, points);
     }
 
-    private record Job(int index, PointBatch batch, CompletableFuture<PointBatch> result) {}
+    private record DecodedChunk(PointBatch batch, int points) {}
+    private record Job(int index, PointBatch batch, CompletableFuture<DecodedChunk> result) {}
 
     private final FileChannel channel;
     private final LasHeader header;
@@ -113,10 +116,11 @@ final class ParallelLazReader implements Closeable {
     private final int[] selected;
     private final long points;
     private final int capacity;
+    private final LazDecoder.RawBounds bounds;
     private final ExecutorService pool;
     private final ArrayList<ArrayBlockingQueue<Job>> queues = new ArrayList<>();
     private final ArrayList<Future<Void>> workers = new ArrayList<>();
-    private final ArrayDeque<Future<PointBatch>> pending = new ArrayDeque<>();
+    private final ArrayDeque<Future<DecodedChunk>> pending = new ArrayDeque<>();
     private PointBatch current;
     private int next;
     private long read;
@@ -124,13 +128,15 @@ final class ParallelLazReader implements Closeable {
     private IOException failure;
 
     private ParallelLazReader(FileChannel channel, LasHeader header, int chunks, int[] selected, long points,
-                              int capacity, int workerCount, LazDecoder.ChunkTable sharedTable) {
+                              int capacity, int workerCount, LazDecoder.ChunkTable sharedTable,
+                              LazDecoder.RawBounds bounds) {
         this.channel = channel;
         this.header = header;
         this.chunks = chunks;
         this.selected = selected;
         this.points = points;
         this.capacity = capacity;
+        this.bounds = bounds;
         pool = Executors.newFixedThreadPool(workerCount);
         try {
             for (int i = 0; i < workerCount; i++) {
@@ -154,17 +160,18 @@ final class ParallelLazReader implements Closeable {
             while (!Thread.currentThread().isInterrupted()) {
                 Job job = queue.take();
                 try {
+                    DecodedChunk chunk;
                     if (sharedTable == null) {
                         try (var chunkDecoder = decoder(channel, header, null)) {
-                            decode(chunkDecoder, job.index(), job.batch());
+                            chunk = decode(chunkDecoder, job.index(), job.batch());
                         }
                     } else {
                         if (workerDecoder == null) {
                             workerDecoder = decoder(channel, header, sharedTable);
                         }
-                        decode(workerDecoder, job.index(), job.batch());
+                        chunk = decode(workerDecoder, job.index(), job.batch());
                     }
-                    job.result().complete(job.batch());
+                    job.result().complete(chunk);
                 } catch (IOException | RuntimeException | Error failed) {
                     job.result().completeExceptionally(failed);
                     return;
@@ -210,8 +217,9 @@ final class ParallelLazReader implements Closeable {
                 finished = true;
                 return null;
             }
-            current = await(pending.removeFirst());
-            read += current.size();
+            var chunk = await(pending.removeFirst());
+            current = chunk.batch();
+            read += chunk.points();
             return current;
         } catch (IOException failed) {
             failure = failed;

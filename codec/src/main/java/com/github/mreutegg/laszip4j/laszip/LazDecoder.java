@@ -144,6 +144,19 @@ public final class LazDecoder implements AutoCloseable {
      * the decoder state before reporting EOF.
      */
     public boolean read(ByteBuffer destination) throws IOException {
+        return read(destination, null);
+    }
+
+    /** A closed box over signed LAS ordinates. An inverted interval selects no records. */
+    public record RawBounds(int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+        private boolean contains(PointDataRecordXYZBase point) {
+            return minX <= point.X && point.X <= maxX && minY <= point.Y && point.Y <= maxY
+                    && minZ <= point.Z && point.Z <= maxZ;
+        }
+    }
+
+    /** Advance one record, packing it only when it matches the optional box. */
+    public boolean read(ByteBuffer destination, RawBounds bounds) throws IOException {
         if (position == limit) {
             if (!finished && !reader.check_end()) {
                 throw failure(reader.error());
@@ -153,6 +166,10 @@ public final class LazDecoder implements AutoCloseable {
         }
         if (!reader.read(records)) {
             throw failure(reader.error());
+        }
+        if (bounds != null && !bounds.contains((PointDataRecordXYZBase) records[0])) {
+            position++;
+            return true;
         }
         destination.order(ByteOrder.LITTLE_ENDIAN);
         for (PointDataRecord item : records) {

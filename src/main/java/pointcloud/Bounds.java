@@ -1,5 +1,7 @@
 package pointcloud;
 
+import com.github.mreutegg.laszip4j.laszip.LazDecoder;
+
 import java.util.regex.Pattern;
 
 /** One inclusive box in the point coordinates of the source. */
@@ -43,5 +45,34 @@ record Bounds(double minX, double maxX, double minY, double maxY, double minZ, d
     boolean intersects(double lowX, double highX, double lowY, double highY, double lowZ, double highZ) {
         return lowX <= maxX && minX <= highX && lowY <= maxY && minY <= highY
                 && (!hasZ || lowZ <= maxZ && minZ <= highZ);
+    }
+
+    LazDecoder.RawBounds raw(LasHeader header) {
+        long x0 = rawBoundary(header, 0, minX, false);
+        long x1 = rawBoundary(header, 0, maxX, true) - 1;
+        long y0 = rawBoundary(header, 1, minY, false);
+        long y1 = rawBoundary(header, 1, maxY, true) - 1;
+        long z0 = hasZ ? rawBoundary(header, 2, minZ, false) : Integer.MIN_VALUE;
+        long z1 = hasZ ? rawBoundary(header, 2, maxZ, true) - 1 : Integer.MAX_VALUE;
+        if (x0 > x1 || y0 > y1 || z0 > z1) {
+            return new LazDecoder.RawBounds(1, 0, 0, 0, 0, 0);
+        }
+        return new LazDecoder.RawBounds((int) x0, (int) x1, (int) y0, (int) y1, (int) z0, (int) z1);
+    }
+
+    private static long rawBoundary(LasHeader header, int axis, double limit, boolean exclusive) {
+        // Search the exact monotone LAS transform, including rounding and repeated doubles.
+        long low = Integer.MIN_VALUE;
+        long high = (long) Integer.MAX_VALUE + 1;
+        while (low < high) {
+            long middle = low + ((high - low) >>> 1);
+            double value = header.coordinate(axis, (int) middle);
+            if (value < limit || exclusive && value == limit) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        return low;
     }
 }

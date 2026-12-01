@@ -667,13 +667,11 @@ public class LASreadItemCompressed_POINT14_v3 extends LASreadItemCompressed {
             }
         }
 
-        PointDataRecordPoint14 result = new PointDataRecordPoint14(last_item);
-        result.CompressionContext = current_context;
-
-        // remember if the last point had a gps_time_change
+        // LASreadPoint exposes this record only until the next read.
+        last_item.CompressionContext = current_context;
         last_item.gps_time_change = gps_time_change;
 
-        return result; 
+        return last_item;
     }
 
     @Override
