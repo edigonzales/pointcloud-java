@@ -2735,3 +2735,71 @@ Einzelwerte, CPU, RSS und Last pro Lauf stehen in
 `.cache/copc-perf/jvm.csv`, `.cache/copc-perf/final.csv` und
 `.cache/copc-perf/native-repeat.csv`. Die Messung ohne Kandidaten
 steht in `.cache/copc-perf/empty-query.log`.
+
+### COPC-Optimierung auf der Standard-JVM
+
+1. Dezember 2026. Die Vergleichsbasis ist `ac5becf`. Alle
+Java-Messläufe verwenden frische Temurin-25.0.3+9-Prozesse mit den
+regulären JIT-Einstellungen und `-Xmx512m` auf demselben M1.
+Die drei COPC-Abnahmefenster schreiben unkomprimierte LAS und
+JSON-Metadaten. Jede Messausgabe wird ausserhalb der Zeitmessung
+gegen das abgenommene Ergebnis geprüft.
+
+Der tabellengestützte Arithmetic Decoder braucht den Quotienten
+eines vorzeichenlosen 32-Bit-Werts durch die positive Intervalllänge
+in Tabelleneinheiten. OpenJDK 25 implementiert
+`Integer.divideUnsigned` über eine `long`-Division. Für diese Stelle
+lässt sich zunächst der um ein Bit nach rechts geschobene Wert
+mit einer `int`-Division teilen. Das verdoppelte Ergebnis ist der
+untere gerade Quotient. Der Rest liegt zwischen 0 und knapp
+zwei Intervalllängen. Ein Vergleich stellt das letzte Quotientenbit
+exakt wieder her. [OpenJDK-Implementierung](https://github.com/openjdk/jdk/blob/jdk-25%2B36/src/java.base/share/classes/java/lang/Integer.java)
+
+In der Vorauswahl mit vier Workern lief die Variante mit
+`int`-Division auf Autzen in 0,337 s gegenüber 0,391 s der
+Baseline. In St. Gallen XY lag sie bei 0,823 s gegenüber
+0,821 s und in XYZ bei 0,764 s gegenüber 0,783 s. Double-Division,
+eine vorberechnete Reziproktabelle, gepackte Tabellengrenzen und
+der separate Tabellenvergleich wurden einzeln gemessen. Eine
+gemeinsame Chunk-Warteschlange lag in St. Gallen XY bei 0,802 s.
+Mit breiterem Fenster ergab dieselbe Idee 0,832 s. Die
+Kombination mit getrennten Decoder-Methoden für kleine Alphabete
+und Tabellensuche lag in St. Gallen XY bei 0,851 s gegenüber
+0,795 s in dieser Messreihe. Die Einzelwerte stehen in
+`.cache/copc-jvm/screen.csv` und `.cache/copc-jvm/combined.csv`.
+
+Mit einem Worker kostete die `int`-Division bei St. Gallen
+1,790 statt 1,696 s in XY und 1,505 statt 1,456 s in XYZ.
+Ein Zweig für positive Codewerte und ein direkter Intervalltest
+für das dominierende Symbol 0 waren auf Autzen schneller.
+Beim seriellen St. Galler XY-Lauf lagen sie jedoch bei 1,744
+beziehungsweise 1,698 s gegenüber 1,675 s mit dem vereinfachten
+Metadatenpfad. Die Decoder-Kandidaten bleiben im Versuch.
+Die Vergleichsdaten stehen in `.cache/copc-jvm/finalists.csv`,
+`shortcuts.csv` und `shortcuts-serial.csv`.
+
+Der CLI-Pfad für Metadaten mit reinen Punktzahlen nutzt den
+JSON-Baum, den die Pipeline ohnehin beim Einlesen verwendet.
+Das spart beim ersten Ergebnis die Initialisierung der
+reflektiven Serialisierung. Statistiken und optionale
+Rastermetadaten behalten ihren allgemeinen Serialisierungspfad.
+Im leeren St. Galler Fenster sank die Wandzeit in neun gepaarten
+Runden von 0,169 auf 0,156 s. Der gepaarte Median der Änderung
+betrug −7,65 %. Die Rohwerte stehen in `.cache/copc-jvm/empty.log`.
+
+| Fenster | Worker | Bisher in s | Metadatenpfad in s | PDAL 2.10.2 in s |
+| --- | ---: | ---: | ---: | ---: |
+| Autzen | 1 | 0,432 | 0,416 | 0,273 |
+| Autzen | 4 | 0,374 | 0,381 | 0,163 |
+| St. Gallen XY | 1 | 1,692 | 1,675 | 1,387 |
+| St. Gallen XY | 4 | 0,832 | 0,790 | 0,681 |
+| St. Gallen XYZ | 1 | 1,451 | 1,440 | 1,072 |
+| St. Gallen XYZ | 4 | 0,754 | 0,733 | 0,377 |
+
+Die Werte sind Wandzeitmediane aus je fünf rotierenden Runden.
+Die Last lag zwischen 4,10 und 7,43. Die grössten bestätigten
+Gewinne liegen bei kleinen Abfragen und bei der Initialisierung
+der CLI. Bei Autzen mit vier Workern lagen zwei der fünf
+Metadatenläufe unter dem gepaarten bisherigen Wert. Die
+Rohmessungen mit CPU, Spitzen-RSS und Last stehen unter
+`.cache/copc-jvm/metadata.csv`.

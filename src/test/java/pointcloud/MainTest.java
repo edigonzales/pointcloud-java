@@ -142,6 +142,24 @@ class MainTest {
     }
 
     @Test
+    void simpleMetadataKeepsTheStandardJsonFormat(@TempDir Path temp) throws IOException {
+        Path input = LasIoTest.fixture(8, "las");
+        Path config = Files.writeString(temp.resolve("pipeline.json"),
+                "[" + Pipeline.JSON.toJson(input.toString()) + ",{\"type\":\"writers.null\"}]");
+        String expected = Pipeline.JSON.toJson(new Pipeline.Result(5, 5, 0, List.of())) + System.lineSeparator();
+        var output = new ByteArrayOutputStream();
+        var errors = new ByteArrayOutputStream();
+        assertEquals(0, Main.run(new String[]{"pipeline", config.toString()},
+                new PrintStream(output), new PrintStream(errors)), errors::toString);
+        assertEquals(expected, output.toString());
+
+        Path metadata = temp.resolve("result.json");
+        assertEquals(0, Main.run(pipelineArguments(config, metadata, List.of()),
+                new PrintStream(new ByteArrayOutputStream()), new PrintStream(errors)), errors::toString);
+        assertEquals(expected, Files.readString(metadata));
+    }
+
+    @Test
     void writesRequestedBinsWithoutChangingOtherMetadataFields(@TempDir Path temp) throws IOException {
         var input = LasIoTest.fixture(8, "las");
         Path config = Files.writeString(temp.resolve("pipeline.json"), """

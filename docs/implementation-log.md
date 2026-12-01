@@ -2115,3 +2115,33 @@ Block-Writer und die Symbolvorhersage aus dem Produktkandidaten.
   St. Gallen XYZ stehen im Messbericht.
 
 [COPC-Laufzeitkosten und Optimierung](experiments.md#laufzeitkosten-und-optimierung-der-copc-abfrage)
+
+## COPC-Startkosten auf der Standard-JVM
+
+1. Dezember 2026. Basis `ac5becf`. Die CLI serialisiert einfache
+Punktzahlmetadaten mit Gson über den bereits für die Pipeline
+benutzten JSON-Baum. Die direkte Prüfung vergleicht die
+Standardausgabe und `--metadata` bytegenau mit der bisherigen
+Serialisierung. Die Versuchsvarianten für arithmetische
+Dekodierung und Chunk-Zuteilung sind separat gebaut und geprüft.
+Die Einfachheitsprüfung übernimmt den kleinen CLI-Pfad.
+
+- `./gradlew --offline clean check installDist` bestand mit
+  Temurin 25.0.3+9 und Gradle 9.9.1. Die 276 Produkttests
+  bestanden in 2,561 s summierter Suitezeit.
+- Die vergleichenden JVM-Läufe mit regulärem JIT schrieben in
+  Autzen sowie in St. Gallen XY und XYZ dieselben LAS- und
+  JSON-Daten wie die Basis. Das leere COPC-Fenster sank im
+  Wandzeitmedian von 0,169 auf 0,156 s. Die tatsächlichen
+  Ausschnitte zeigen kleinere und je nach Workerzahl
+  unterschiedliche Effekte. Die Rohdaten liegen unter
+  `.cache/copc-jvm`.
+- Die unabhängige PDAL-2.10.2-Produktsuite und die COPC-Abnahme
+  bestanden erneut. Die Produktsuite verglich 496’586
+  LAS-Rohrecords bytegenau. In den drei COPC-Fenstern
+  stimmten Java-Ausgaben mit dem Vollscan in Dateireihenfolge
+  und mit der PDAL-Rohrecordauswahl überein.
+  Laufprotokolle liegen unter `.cache/copc-jvm/product-pdal.log`
+  und `.cache/copc-jvm/acceptance.log`.
+
+[COPC-Optimierung auf der Standard-JVM](experiments.md#copc-optimierung-auf-der-standard-jvm)
