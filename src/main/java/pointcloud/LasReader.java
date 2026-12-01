@@ -11,6 +11,7 @@ public final class LasReader implements AutoCloseable {
     public static final int DEFAULT_BATCH_SIZE = 32_768;
     final Path path;
     final FileChannel source;
+    final PositionalSource data;
     private final LasHeader header;
     private final LazDecoder decoder;
     private final PointBatch batch;
@@ -24,8 +25,9 @@ public final class LasReader implements AutoCloseable {
         }
         this.path = path;
         source = FileChannel.open(path);
+        data = PositionalSource.file(source);
         try {
-            header = new LasHeader(source);
+            header = new LasHeader(data);
             batch = PointBatch.bounded(header, batchSize);
             decoder = header.compressed() ? new LazDecoder(source, header.pointOffset(), header.pointEnd(),
                     header.pointCount(), header.pointFormat(), header.recordLength(), header.laszip) : null;
@@ -62,7 +64,8 @@ public final class LasReader implements AutoCloseable {
         batch.records.clear().limit(size * header.recordLength());
         try {
             if (decoder == null) {
-                LasHeader.readFully(source, header.pointOffset() + position * header.recordLength(), batch.records);
+                PositionalSource.readFile(source, header.pointOffset() + position * header.recordLength(), batch.records);
+                batch.records.flip();
             } else {
                 for (int i = 0; i < size; i++) {
                     decoder.read(batch.records);

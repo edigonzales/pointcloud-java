@@ -603,7 +603,7 @@ class GroundGridTest {
     private Path dem(Path input, double... samples) throws IOException {
         Path dem = temp.resolve("dem.tif");
         try (var source = Pipeline.openSequential(input, 2);
-             var writer = new GeoTiffOutput(input, dem, false, source.header(), source.channel())) {
+             var writer = new GeoTiffOutput(input, dem, false, source.header(), source.data())) {
             writer.prepare(ORIGIN_X, ORIGIN_Y, 1, 2, 2, new double[][]{samples},
                     List.of("elevation"), -9999, false);
             writer.finish();

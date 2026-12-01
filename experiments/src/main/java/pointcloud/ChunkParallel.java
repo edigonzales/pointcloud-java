@@ -25,7 +25,7 @@ public final class ChunkParallel {
         Path output = Path.of(args[2]);
         boolean verify = args.length == 4 && args[3].equals("--verify");
         try (var source = ParallelLazReader.open(input, LasReader.DEFAULT_BATCH_SIZE, workers, false);
-             var writer = new LasWriter(input, source.channel(), source.header(), source.finished(), output, false);
+             var writer = new LasWriter(input, source.data(), source.header(), source.finished(), output, false, false);
              var reference = verify ? new RecordComparison(input) : null) {
             long read = 0;
             for (var batch = source.reader().readBatch(); batch != null; batch = source.reader().readBatch()) {

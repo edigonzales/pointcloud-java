@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.channels.FileChannel;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -19,7 +18,7 @@ record CopcIndex(int[] chunkIds, long candidatePoints, long candidateBytes) {
     private static final int ENTRY_LENGTH = 32;
     private static final int MAX_HIERARCHY_BYTES = 64 << 20;
 
-    static CopcIndex read(FileChannel channel, LasHeader header, LazDecoder decoder, Bounds bounds) throws IOException {
+    static CopcIndex read(PositionalSource channel, LasHeader header, LazDecoder decoder, Bounds bounds) throws IOException {
         checkInterrupted();
         if (header.versionMinor() != 4 || !header.compressed() || decoder.chunkTable() == null) {
             throw new IOException("COPC requires LAZ 1.4 with a chunk table");
@@ -121,7 +120,7 @@ record CopcIndex(int[] chunkIds, long candidatePoints, long candidateBytes) {
         return new CopcIndex(candidates.stream().toArray(), candidatePoints, candidateBytes);
     }
 
-    private static LasHeader.VariableRecord metadata(FileChannel channel, LasHeader header, boolean extended, int id)
+    private static LasHeader.VariableRecord metadata(PositionalSource channel, LasHeader header, boolean extended, int id)
             throws IOException {
         var found = new LasHeader.VariableRecord[1];
         String name = extended ? "hierarchy EVLR" : "info VLR";

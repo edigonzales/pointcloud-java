@@ -119,7 +119,7 @@ class VoxelFilterTest {
                         if (opens.incrementAndGet() == 1) {
                             return source;
                         }
-                        return new Pipeline.BatchInput(source.header(), source.channel(), () -> {
+                        return new Pipeline.BatchInput(source.header(), source.data(), () -> {
                             PointBatch batch = source.reader().readBatch();
                             if (batch == null) {
                                 if (cancel) {
@@ -156,7 +156,7 @@ class VoxelFilterTest {
                     if (opened.incrementAndGet() != 1) {
                         return source;
                     }
-                    return new Pipeline.BatchInput(source.header(), source.channel(), () -> {
+                    return new Pipeline.BatchInput(source.header(), source.data(), () -> {
                         PointBatch batch = source.reader().readBatch();
                         if (batch == null) {
                             Files.setLastModifiedTime(path, changed);

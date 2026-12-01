@@ -20,7 +20,6 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.RenderedImage;
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -52,7 +51,7 @@ final class HagDem {
         inverseHeight = -1 / gridToWorld.getScaleY();
     }
 
-    static HagDem load(Path raster, int band, LasHeader header, FileChannel source) throws IOException {
+    static HagDem load(Path raster, int band, LasHeader header, PositionalSource source) throws IOException {
         checkInterrupted();
         if (!Files.isRegularFile(raster)) {
             throw new IOException("DEM is not a regular file: " + raster);
@@ -122,7 +121,7 @@ final class HagDem {
                 && Double.isFinite(1 / scaleX) && Double.isFinite(1 / scaleY);
     }
 
-    private static void checkCrs(GeoTiffReader reader, LasHeader header, FileChannel source) throws IOException {
+    private static void checkCrs(GeoTiffReader reader, LasHeader header, PositionalSource source) throws IOException {
         var metadata = reader.getMetadata();
         var demCrs = reader.getCoordinateReferenceSystem();
         var demHorizontal = CRS.getHorizontalCRS(demCrs);

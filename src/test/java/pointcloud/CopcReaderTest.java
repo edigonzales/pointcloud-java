@@ -74,7 +74,7 @@ class CopcReaderTest {
             assertEquals(4321, las.getChar(offset + point * 40 + 36));
             assertEquals(256, las.getChar(offset + point * 40 + 38));
         }
-        try (var channel = FileChannel.open(output)) {
+        try (var channel = PositionalSource.file(FileChannel.open(output))) {
             var header = new LasHeader(channel);
             var vlrs = new ArrayList<String>();
             header.visitMetadata(channel, false, record -> vlrs.add(record.userId() + "/" + record.recordId()));

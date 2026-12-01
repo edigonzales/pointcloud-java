@@ -33,7 +33,6 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -62,7 +61,7 @@ final class GeoTiffOutput implements AutoCloseable {
     private final CoordinateReferenceSystem crs;
     private Path temporary;
 
-    GeoTiffOutput(Path input, Path target, boolean overwrite, LasHeader header, FileChannel source)
+    GeoTiffOutput(Path input, Path target, boolean overwrite, LasHeader header, PositionalSource source)
             throws IOException {
         this.input = input;
         this.target = target.toAbsolutePath();
@@ -153,7 +152,7 @@ final class GeoTiffOutput implements AutoCloseable {
 
     private void checkTarget() throws IOException {
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            if (Files.exists(target) && Files.isSameFile(input, target)) {
+            if (input != null && Files.exists(target) && Files.isSameFile(input, target)) {
                 throw new IOException("Point input and GeoTIFF output refer to the same file");
             }
             if (!overwrite) {
@@ -180,11 +179,11 @@ final class GeoTiffOutput implements AutoCloseable {
         }
     }
 
-    static CoordinateReferenceSystem samplingCrs(LasHeader header, FileChannel source) throws IOException {
+    static CoordinateReferenceSystem samplingCrs(LasHeader header, PositionalSource source) throws IOException {
         return resolveCrs(header, source, true);
     }
 
-    private static CoordinateReferenceSystem resolveCrs(LasHeader header, FileChannel source, boolean includeVertical)
+    private static CoordinateReferenceSystem resolveCrs(LasHeader header, PositionalSource source, boolean includeVertical)
             throws IOException {
         String usage = includeVertical ? "HAG DEM" : "GeoTIFF output";
         var records = new LasHeader.VariableRecord[2];
@@ -279,7 +278,7 @@ final class GeoTiffOutput implements AutoCloseable {
         return (int) record.length();
     }
 
-    private static ByteBuffer geoKeyDirectory(FileChannel source, LasHeader.VariableRecord record) throws IOException {
+    private static ByteBuffer geoKeyDirectory(PositionalSource source, LasHeader.VariableRecord record) throws IOException {
         int size = projectionSize(record);
         var directory = LasHeader.read(source, record.payload(), size);
         if (size < 8 || directory.getChar(0) != 1 || directory.getChar(6) > (size - 8) / 8) {

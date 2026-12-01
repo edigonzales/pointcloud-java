@@ -96,7 +96,7 @@ public final class Main {
     }
 
     private static void info(Path path, PrintStream out) throws IOException {
-        try (var source = FileChannel.open(path)) {
+        try (var source = PositionalSource.file(FileChannel.open(path))) {
             var header = new LasHeader(source);
             out.printf("LAS 1.%d, point format %d, %s%n", header.versionMinor(), header.pointFormat(),
                     header.compressed() ? "LAZ compressed" : "uncompressed");
@@ -132,7 +132,7 @@ public final class Main {
         }
     }
 
-    private static void printProjection(FileChannel source, LasHeader.VariableRecord record, PrintStream out)
+    private static void printProjection(PositionalSource source, LasHeader.VariableRecord record, PrintStream out)
             throws IOException {
         int size = (int) Math.min(record.length(), 65_535);
         switch (record.recordId()) {

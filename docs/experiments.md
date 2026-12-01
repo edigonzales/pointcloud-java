@@ -2803,3 +2803,76 @@ der CLI. Bei Autzen mit vier Workern lagen zwei der fünf
 Metadatenläufe unter dem gepaarten bisherigen Wert. Die
 Rohmessungen mit CPU, Spitzen-RSS und Last stehen unter
 `.cache/copc-jvm/metadata.csv`.
+
+## COPC über HTTPS
+
+Die bestehende COPC-Realdatenprüfung vergleicht Autzen XY sowie
+St. Gallen XY und XYZ. Java schreibt lokal und über HTTPS bei einem und
+vier Workern bytegleiche LAS- und JSON-Ausgaben. PDAL 2.10.2 bestätigt
+Quantisierung, CRS und die Häufigkeit jedes Originalrecords. Die
+Reihenfolge wird zwischen Java-Varianten direkt verglichen. Der starke
+ETag beider öffentlicher Dateien wird vor und nach dem Lauf geprüft.
+
+| Ausschnitt | Treffer | Kandidaten-Chunks | GETs Metadaten + Punkte | Metadatenbytes | Komprimierte Punktbytes | Anteil an der Quelldatei |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Autzen XY | 67’557 | 10 | 15 + 6 | 12’390 | 3’942’505 | 4,9 % |
+| St. Gallen XY | 1’528’505 | 174 | 16 + 25 | 87’383 | 24’156’787 | 13,8 % |
+| St. Gallen XYZ | 106’001 | 75 | 16 + 25 | 87’383 | 20’668’207 | 11,8 % |
+
+Die Tabelle zählt die Java-Antwortkörper in der Korrektheitsabnahme.
+Eine Lücke im Dateilayout oder eine der beiden 8-MiB-Grenzen für
+komprimierte und dekodierte Daten beginnt eine neue Gruppe. In St. Gallen
+ergäbe allein die komprimierte Grenze 21 GETs. Das zusätzliche Limit
+hält den dekodierten Batch bei höchstens 8 MiB und ergibt 25 GETs.
+
+### Lokale Kontrolle gegen `dfe6e63`
+
+M1 MacBook Air mit 16 GiB RAM, macOS 15.8.1 und Temurin 25.0.3+9.
+Fünf rotierende Runden pro Profil mit frischen JVM-Prozessen,
+`-Xmx512m`, warmem Dateicache und derselben LAS- und JSON-Ausgabe.
+Die Ein-Minuten-Last lag zwischen 4,21 und 5,76.
+
+| Ausschnitt | Worker | Basis Median und Spanne in s | Neuer Reader Median und Spanne in s | Änderung des Medians |
+| --- | ---: | ---: | ---: | ---: |
+| Autzen XY | 1 | 0,438 (0,433–0,717) | 0,438 (0,435–0,444) | +0,1 % |
+| Autzen XY | 4 | 0,371 (0,342–0,386) | 0,378 (0,365–0,385) | +1,8 % |
+| St. Gallen XY | 1 | 1,717 (1,682–1,738) | 1,724 (1,677–1,735) | +0,4 % |
+| St. Gallen XY | 4 | 0,795 (0,783–0,993) | 0,792 (0,763–1,056) | −0,4 % |
+| St. Gallen XYZ | 1 | 1,434 (1,425–1,473) | 1,452 (1,425–1,599) | +1,3 % |
+| St. Gallen XYZ | 4 | 0,735 (0,704–0,794) | 0,769 (0,758–0,823) | +4,7 % |
+
+Die grösste beobachtete Verschiebung liegt bei St. Gallen XYZ mit vier
+Workern. Der Median der paarweisen Änderungen beträgt dort +3,7 %.
+Die Prozess-CPU steigt im Median von 2,94 auf 3,16 s. Die Spitzen-RSS
+liegt bei 207 beziehungsweise 205 MiB. Die Wandzeitspannen überlappen.
+Die 60 Einzelmessungen stehen in `.cache/copc/http/local.csv`.
+
+### WAN-Vergleich mit PDAL 2.10.2
+
+Auf demselben M1 liefen pro Profil fünf rotierende Runden mit frischen
+Prozessen. Jeder Lauf las die öffentliche HTTPS-Quelle und schrieb eine
+lokale unkomprimierte LAS und JSON-Metadaten. Die Prüfung der Ausgaben
+lag ausserhalb der Zeitmessung. Die Ein-Minuten-Last lag zwischen 2,54
+und 6,21. Die gemessenen Zeiten gelten für diese Verbindung und diesen
+Messzeitraum.
+
+| Ausschnitt | Worker | Java Wandzeit Median und Spanne in s | PDAL Wandzeit Median und Spanne in s | Prozess-CPU Median Java / PDAL in s | Spitzen-RSS Java / PDAL in MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Autzen XY | 1 | 5,140 (4,866–5,700) | 4,791 (3,832–12,599) | 2,37 / 0,58 | 165,7 / 82,4 |
+| Autzen XY | 4 | 4,476 (4,289–4,951) | 2,977 (2,688–3,202) | 2,53 / 0,50 | 205,6 / 91,5 |
+| St. Gallen XY | 1 | 4,191 (4,040–4,272) | 8,131 (7,955–8,160) | 3,90 / 2,79 | 220,4 / 115,7 |
+| St. Gallen XY | 4 | 2,187 (2,007–4,193) | 2,740 (2,421–5,038) | 3,89 / 2,22 | 291,5 / 144,2 |
+| St. Gallen XYZ | 1 | 3,572 (3,170–5,367) | 4,550 (3,850–4,934) | 3,43 / 1,61 | 192,6 / 116,0 |
+| St. Gallen XYZ | 4 | 1,764 (1,636–2,030) | 1,560 (1,311–1,717) | 3,45 / 1,35 | 273,8 / 147,7 |
+
+Mit vier Workern lag Java in St. Gallen XY im Wandzeitmedian 20 %
+vor PDAL. PDAL lag in Autzen und in St. Gallen XYZ vorn. Die Java-Läufe
+benötigten in allen sechs Paaren mehr Prozess-CPU und Spitzen-RSS.
+Alle 30 gemessenen Java-HTTPS-Läufe hatten die Punkt- und
+Metadatenvolumen aus der Korrektheitsprüfung und null Wiederholungen.
+Die Zahlen für HTTP-Antwortkörper stammen aus der Java-Diagnostik.
+
+`tools/check-copc.py <pdal> --https` wiederholt die Korrektheitsprüfung.
+`--https-benchmark-csv <csv>` aktiviert die WAN-Runden. Für die lokale
+Kontrolle dienen `--benchmark-csv <csv>` und `--baseline-cli <cli>`.
+Die 60 WAN-Einzelmessungen stehen in `.cache/copc/http/https.csv`.

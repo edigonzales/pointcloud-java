@@ -25,7 +25,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.Reader;
 import java.io.StringReader;
-import java.nio.channels.FileChannel;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -113,6 +113,7 @@ public final class Pipeline {
     }
 
     private final Path input;
+    private final URI remoteInput;
     private final boolean copc;
     private final Bounds copcBounds;
     private final Path output;
@@ -132,6 +133,7 @@ public final class Pipeline {
         JsonElement first = stages.get(0);
         if (first.isJsonPrimitive() && first.getAsJsonPrimitive().isString()) {
             input = filename(first.getAsString(), true);
+            remoteInput = null;
             copc = false;
             copcBounds = null;
         } else {
@@ -148,9 +150,16 @@ public final class Pipeline {
                 }
                 String source = string(stage, "filename");
                 if (copc && source.contains("://")) {
-                    throw new IllegalArgumentException("filename must be a local path");
+                    try {
+                        remoteInput = HttpRangeSource.validate(URI.create(source));
+                    } catch (IllegalArgumentException invalid) {
+                        throw new IllegalArgumentException("filename must be a valid HTTP(S) URI or local COPC path");
+                    }
+                    input = null;
+                } else {
+                    remoteInput = null;
+                    input = filename(source, true);
                 }
-                input = filename(source, true);
                 copcBounds = copc && stage.has("bounds") ? Bounds.parse(string(stage, "bounds")) : null;
             } catch (IllegalArgumentException e) {
                 throw atStage(1, type, e.getMessage());
@@ -257,8 +266,14 @@ public final class Pipeline {
         return new Pipeline(root.getAsJsonArray());
     }
 
+    /** The local input path, or null for an HTTP(S) COPC input. */
     public Path input() {
         return input;
+    }
+
+    /** The input URI, including a file URI for a local input. */
+    public URI inputUri() {
+        return remoteInput == null ? input.toUri() : remoteInput;
     }
 
     public Path output() {
@@ -297,11 +312,11 @@ public final class Pipeline {
         BatchInput open(Path path, int batchSize) throws IOException;
     }
 
-    record BatchInput(LasHeader header, FileChannel channel, BatchReader reader, BooleanSupplier finished,
+    record BatchInput(LasHeader header, PositionalSource data, BatchReader reader, BooleanSupplier finished,
                       Closeable source, LongSupplier pointsRead) implements Closeable {
-        BatchInput(LasHeader header, FileChannel channel, BatchReader reader, BooleanSupplier finished,
+        BatchInput(LasHeader header, PositionalSource data, BatchReader reader, BooleanSupplier finished,
                    Closeable source) {
-            this(header, channel, reader, finished, source, header::pointCount);
+            this(header, data, reader, finished, source, header::pointCount);
         }
 
         @Override
@@ -312,7 +327,7 @@ public final class Pipeline {
 
     static BatchInput openSequential(Path path, int batchSize) throws IOException {
         var reader = new LasReader(path, batchSize);
-        return new BatchInput(reader.header(), reader.source, reader::readBatch, reader::finished, reader::close);
+        return new BatchInput(reader.header(), reader.data, reader::readBatch, reader::finished, reader::close);
     }
 
     static void publishOutput(Result result, OutputFinish output) throws IOException {
@@ -327,7 +342,7 @@ public final class Pipeline {
         }
         String type = terrainGrid == null ? RASTER_WRITER : DTM_WRITER;
         try {
-            return new GeoTiffOutput(input, output, overwrite, reader.header(), reader.channel());
+            return new GeoTiffOutput(input, output, overwrite, reader.header(), reader.data());
         } catch (IOException e) {
             throw new IOException("Stage " + stages.size() + " (" + type + "): " + e.getMessage(), e);
         }
@@ -365,9 +380,34 @@ public final class Pipeline {
         }
         checkDemOutputAlias();
         checkSupportDestinations();
+        if (remoteInput != null) {
+            if (batchSize < 1) {
+                throw new IllegalArgumentException("Batch size must be positive");
+            }
+            HttpRangeSource source;
+            try {
+                source = HttpRangeSource.open(remoteInput);
+            } catch (IOException failure) {
+                throw CopcReader.stageError(failure);
+            }
+            try (source) {
+                var remote = CopcReader.remote(source, copcBounds, diagnostics);
+                return runInput(batchSize, overwrite, (path, size) -> remote.open(size, workers),
+                        resultOutput, filters, diagnostics);
+            } finally {
+                if (diagnostics != null) {
+                    diagnostics.accept(source.diagnostics());
+                }
+            }
+        }
         if (copc) {
             inputs = (path, size) -> CopcReader.open(path, size, workers, copcBounds, diagnostics);
         }
+        return runInput(batchSize, overwrite, inputs, resultOutput, filters, diagnostics);
+    }
+
+    private Result runInput(int batchSize, boolean overwrite, InputFactory inputs, ResultOutput resultOutput,
+                            Filter[] filters, Consumer<String> diagnostics) throws IOException {
         if (voxel != null) {
             return runVoxel(batchSize, overwrite, inputs, resultOutput, filters, diagnostics);
         }
@@ -405,7 +445,7 @@ public final class Pipeline {
         boolean prefixHag = hag != null && hag.position < voxel.position;
         var selection = new VoxelSelection(voxel.position, voxel.cell, prefixHag);
         selection.checkInterrupted();
-        var stamp = inputStamp(selection);
+        var stamp = input == null ? null : inputStamp(selection);
         LasHeader header;
         try (var reader = openVoxelInput(inputs, batchSize, selection)) {
             header = reader.header();
@@ -461,6 +501,10 @@ public final class Pipeline {
     }
 
     private void checkInputStamp(VoxelSelection selection, BasicFileAttributes before) throws IOException {
+        if (before == null) {
+            // Each range of a remote scan is conditional on the session's original ETag.
+            return;
+        }
         var now = inputStamp(selection);
         if (before.size() != now.size() || !before.lastModifiedTime().equals(now.lastModifiedTime())
                 || !Objects.equals(before.fileKey(), now.fileKey())) {
@@ -524,7 +568,7 @@ public final class Pipeline {
         try (var tiff = openTiff(reader, overwrite);
              var support = openSupportTiff(tiff);
              var writer = output == null || tiff != null ? null
-                     : new LasWriter(input, reader.channel(), reader.header(), reader.finished(), output,
+                     : new LasWriter(input, reader.data(), reader.header(), reader.finished(), output,
                            overwrite, appendHeightAboveGround)) {
             var raster = rasterGrid == null ? null : new GroundGridWriter(tiff, rasterGrid);
             var terrain = terrainGrid == null ? null : new TerrainWriter(tiff, terrainGrid, reader.header());
@@ -568,7 +612,10 @@ public final class Pipeline {
                 pointsBinned = raster.pointsBinned();
             }
             var dtm = terrain == null ? null : terrain.prepare(reader.finished().getAsBoolean(), support);
-            OutputFinish finish = tiff != null ? tiff::finish : writer != null ? writer::finish : null;
+            if (writer != null) {
+                writer.prepare();
+            }
+            OutputFinish finish = tiff != null ? tiff::finish : writer != null ? writer::publishPrepared : null;
             if (support != null) {
                 finish = () -> {
                     checkSupportDestinations();
@@ -728,7 +775,7 @@ public final class Pipeline {
         Expression.Selection open(BatchInput input) throws IOException {
             HagDem dem;
             try {
-                dem = HagDem.load(raster, band, input.header(), input.channel());
+                dem = HagDem.load(raster, band, input.header(), input.data());
             } catch (InterruptedIOException e) {
                 throw e;
             } catch (IOException e) {

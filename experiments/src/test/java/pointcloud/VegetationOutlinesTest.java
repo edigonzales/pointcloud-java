@@ -217,7 +217,7 @@ class VegetationOutlinesTest {
         Path input = writeHeightFixture(temp.resolve("vegetation.las"));
         Path terrain = temp.resolve("terrain.tif");
         try (var reader = new LasReader(input, 2);
-             var output = new GeoTiffOutput(input, terrain, false, reader.header(), reader.source)) {
+             var output = new GeoTiffOutput(input, terrain, false, reader.header(), reader.data)) {
             output.prepare(2610200, 1232400, 1, 1, 1, new double[][]{{700}}, List.of("elevation"),
                     -9999, false);
             output.finish();

@@ -199,7 +199,7 @@ class TerrainWriterTest {
         var target = temp.resolve("span.tif");
         var support = temp.resolve("span-support.tif");
         try (var source = Pipeline.openSequential(input, 2);
-             var output = new GeoTiffOutput(input, target, false, source.header(), source.channel())) {
+             var output = new GeoTiffOutput(input, target, false, source.header(), source.data())) {
             var grid = new TerrainWriter.Grid(2606740, 1229150, 1, 3, 3, Double.POSITIVE_INFINITY,
                     GeoTiffOutput.NODATA, false);
             var writer = new TerrainWriter(output, grid, source.header());
@@ -378,7 +378,7 @@ class TerrainWriterTest {
                 (path, size) -> {
                     var source = Pipeline.openSequential(path, size);
                     PointBatch points = source.reader().readBatch();
-                    return new Pipeline.BatchInput(source.header(), source.channel(), () -> points, () -> false, source);
+                    return new Pipeline.BatchInput(source.header(), source.data(), () -> points, () -> false, source);
                 }, Pipeline::publishOutput));
         assertTrue(error.getMessage().contains("1000000 selected points"));
         assertNoPartialOutput(target);
@@ -391,14 +391,14 @@ class TerrainWriterTest {
         var pipeline = pipeline(fixture(TRIANGLE), target, options);
         assertThrows(IOException.class, () -> pipeline.run(2, false, (path, size) -> {
             var source = Pipeline.openSequential(path, size);
-            return new Pipeline.BatchInput(source.header(), source.channel(), source.reader(), () -> false, source);
+            return new Pipeline.BatchInput(source.header(), source.data(), source.reader(), () -> false, source);
         }, Pipeline::publishOutput));
         assertNoPartialOutput(target);
 
         try {
             assertThrows(InterruptedIOException.class, () -> pipeline.run(2, false, (path, size) -> {
                 var source = Pipeline.openSequential(path, size);
-                return new Pipeline.BatchInput(source.header(), source.channel(), source.reader(), () -> {
+                return new Pipeline.BatchInput(source.header(), source.data(), source.reader(), () -> {
                     Thread.currentThread().interrupt();
                     return true;
                 }, source);

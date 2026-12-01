@@ -99,16 +99,17 @@ Code, Tests, Build und Struktur müssen möglichst einfach und transparent bleib
 Implementiere einen überschaubaren produktiven Kern. Der Umfang dieses Auftrags endet vor:
 
 - vollständiger PDAL-Kompatibilität, Pipelinegraphen mit mehreren Ein-/Ausgängen und Plugins;
-- EPT-Raumsuche, einem HTTP-Range-Reader für die Engine und einem Cloudkatalog;
+- EPT-Raumsuche, generischem HTTP-Dateizugriff ausserhalb von `readers.copc` und einem Cloudkatalog;
 - CRS-Reprojektion, PROJ, eine GDAL-Laufzeitabhängigkeit und Rasterverfahren ausserhalb des in Abschnitt 6.2 definierten Gitters;
 - Bodenklassifikation, Normalen, k-NN, Octrees, allgemeine Mesh-Verarbeitung und räumlichen Datenbanken;
 - GUI, Webserver, Spring Boot, REST-API und verteiltem Rechnen;
 - vollständiger Neuentwicklung eines LAZ-Encoders;
 - einem allgemeinen Backend-/Accelerator-Framework und automatischer Hardwareoptimierung.
 
-Der Produktumfang umfasst lokale COPC-Raumsuche über `readers.copc` mit
+Der Produktumfang umfasst COPC-Raumsuche über `readers.copc` mit
 rechteckigen Grenzen und voller Punktdichte. Der räumliche Zugriff setzt
-eine gültige COPC-Hierarchie voraus.
+eine gültige COPC-Hierarchie voraus. Lokale Dateien und HTTP(S)-Quellen
+mit Range-Antworten und einem starken `ETag` werden unterstützt.
 
 Eine affine Rechenoperation in einem Performance-Experiment ist keine CRS-Reprojektion. Solche Fähigkeiten nicht aus Klassennamen oder zufällig erfolgreichen Dateien ableiten.
 
@@ -296,7 +297,7 @@ Relative Dateipfade werden wie beim Referenzlauf relativ zum Arbeitsverzeichnis 
 | Stage | Unterstützter Vertrag |
 | --- | --- |
 | `readers.las` | `filename`; lokale `.las` und `.laz` im geprüften Formatumfang. Dateisignatur/Header prüfen, nicht nur die Endung |
-| `readers.copc` | `filename` für eine lokale COPC-Datei, optional `bounds` als inklusive 2D- oder 3D-Box im Eingabe-CRS. Liest die gewählten Chunks bei voller Punktdichte und liefert exakt passende Originalrecords in physischer Dateireihenfolge. |
+| `readers.copc` | `filename` als lokaler COPC-Pfad oder HTTP(S)-URL, optional `bounds` als inklusive 2D- oder 3D-Box im Eingabe-CRS. Liest die gewählten Chunks bei voller Punktdichte und liefert exakt passende Originalrecords in physischer Dateireihenfolge. |
 | `filters.crop` | Genau eine achsenparallele 2D- oder 3D-Box in PDAL-`bounds`-Syntax; optional `outside` als Boolean. Inklusive Grenzen entsprechend Referenz; keine Polygone, Mehrfachboxen oder CRS-Transformation |
 | `filters.expression` | Genau ein Ausdruck als String in der unten definierten Teilgrammatik |
 | `filters.decimation` | Ganzzahliges `step >= 1`, `offset >= 0`, optional exklusives `limit`. Positionszählung über den gesamten dieser Stage zugeführten Strom, nicht je Batch |

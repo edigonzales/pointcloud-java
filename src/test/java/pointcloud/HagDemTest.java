@@ -493,7 +493,7 @@ class HagDemTest {
         try {
             assertThrows(InterruptedIOException.class, () -> pipeline.run(2, false, (path, size) -> {
                 var source = Pipeline.openSequential(path, size);
-                return new Pipeline.BatchInput(source.header(), source.channel(), source.reader(), () -> {
+                return new Pipeline.BatchInput(source.header(), source.data(), source.reader(), () -> {
                     Thread.currentThread().interrupt();
                     return true;
                 }, source);
@@ -657,7 +657,7 @@ class HagDemTest {
     private Path dem(Path input, double nodata, double[]... bands) throws IOException {
         Path output = Files.createTempFile(temp, "dem-", ".tif");
         try (var source = Pipeline.openSequential(input, 2);
-             var writer = new GeoTiffOutput(input, output, true, source.header(), source.channel())) {
+             var writer = new GeoTiffOutput(input, output, true, source.header(), source.data())) {
             var names = bands.length == 1 ? List.of("elevation") : List.of("elevation", "other");
             writer.prepare(X, Y, 1, 2, 2, bands, names, nodata, true);
             writer.finish();

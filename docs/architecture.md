@@ -100,7 +100,7 @@ Punktformat geprüft.
 | Stage | Optionen |
 | --- | --- |
 | `readers.las` | `filename` für eine lokale LAS-/LAZ-Datei. Als erste Stage ist der Dateiname auch direkt zulässig. |
-| `readers.copc` | `filename` für eine lokale COPC-Datei und optionale inklusive 2D- oder 3D-`bounds` im Eingabe-CRS. [Lokale COPC-Ausschnitte](#lokale-copc-ausschnitte) |
+| `readers.copc` | `filename` als lokaler COPC-Pfad oder HTTP(S)-URL und optionale inklusive 2D- oder 3D-`bounds` im Eingabe-CRS. [COPC-Ausschnitte](#lokale-copc-ausschnitte) |
 | `filters.crop` | Genau eine Geometrieoption. `bounds` als `([xmin,xmax],[ymin,ymax])` mit optionalem dritten Z-Intervall oder `polygon` als einzelnes 2D-WKT-Polygon. Grenzen sind inklusiv. `outside: true` invertiert die Auswahl. |
 | `filters.expression` | `expression` enthält Dimensionsvergleiche mit endlichen Dezimalliteralen. Unterstützt sind `== != < <= > >=`, `!`, `&&`, `\|\|` und Klammern. Negation bindet vor UND, UND vor ODER. |
 | `filters.decimation` | Ganzzahlige `step` (Standard 1), `offset` (Standard 0) und exklusives `limit` (optional). Zählung ab 0 über die Eingabe dieser Stage. |
@@ -177,11 +177,45 @@ Pipeline gelangen. `--diagnostics` meldet auf stderr die Zahl der
 Kandidatenchunks, ihrer Punkte und ihrer komprimierten Bytes. Diese
 Bytes beschreiben den Umfang der Chunk-Auswahl.
 
-Die unterstützte lokale Teilmenge verwendet dieselben Optionen
+Die unterstützte Teilmenge verwendet dieselben Optionen
 `filename` und `bounds` wie PDAL. Java behält die physische
 Dateireihenfolge auch bei paralleler Dekodierung. Die unabhängige
 PDAL-Abnahme vergleicht die Auswahl einschliesslich der Häufigkeit
 gleicher Rohrecords. [PDAL-Reader](https://pdal.org/en/stable/stages/readers.copc.html)
+
+### COPC-Ausschnitte über HTTPS
+
+Die erste `readers.copc`-Stage akzeptiert HTTP(S)-URLs im selben Feld
+`filename`. Das [St. Galler Beispiel](../examples/copc-stgallen-https.json)
+schreibt seine Ausgabe lokal. Ohne `bounds` werden alle Punkt-Chunks
+in begrenzten Bereichen gelesen. `Pipeline.inputUri()` liefert die URI
+einer lokalen oder entfernten Quelle. `Pipeline.input()` liefert bei
+HTTP(S) `null`.
+
+Der Server muss Teilantworten mit Status `206`, exaktem `Content-Range`
+und einem starken `ETag` für den ersten Abruf liefern. Weitere Abrufe
+verwenden `If-Match` für dieselbe Dateiversion. `200`, ein geänderter
+Validator oder ein widersprüchlicher Bytebereich ergibt einen Fehler.
+Beim Öffnen sind bis zu drei Weiterleitungen erlaubt. Eine Weiterleitung
+von HTTPS zu HTTP wird abgewiesen. Signierte URLs können Query-Parameter
+enthalten. Diagnose- und Fehlermeldungen blenden diese Werte aus.
+
+Nach vollständiger Indexprüfung werden direkt benachbarte Kandidaten
+zu Gruppen mit je höchstens 8 MiB komprimierten und dekodierten
+Punktdaten zusammengefasst. `--laz-workers 4` erlaubt bis zu vier
+gleichzeitige Abrufe. Ein Worker bleibt der Standard. Bei einem grösseren
+gültigen Chunk läuft die Dekodierung seriell. Die Antwort wird in
+Teilabrufen von höchstens 8 MiB empfangen. Beide Voxel-Durchläufe
+verwenden dieselbe Dateiversion und den schon geprüften Index.
+
+Pro Abruf gelten 10 Sekunden für den Verbindungsaufbau und 30 Sekunden
+für die vollständige Antwort. Bei Transportfehler, Zeitablauf oder
+Status `502`, `503` oder `504` kann die Quelle einmal neu anfragen.
+Die Meldung `COPC HTTP` unter `--diagnostics` zählt die von der Quelle
+gestarteten GETs, Wiederholungen und empfangenen Antwortbytes getrennt
+nach Metadaten und Punktdaten. Fehler beim Lesen von Punktdaten oder
+beim Übernehmen von LAS-Metadaten beenden den Lauf vor Veröffentlichung
+von Ergebnis und JSON-Metadaten.
 
 ### Voxel-Ausdünnung
 

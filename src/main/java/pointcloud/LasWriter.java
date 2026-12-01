@@ -18,7 +18,7 @@ import java.util.function.BooleanSupplier;
 /** Writes selected records from one source. Publish explicitly with finish(). */
 public final class LasWriter implements AutoCloseable {
     private final Path sourcePath;
-    private final FileChannel source;
+    private final PositionalSource source;
     private final BooleanSupplier sourceFinished;
     private final LasHeader header;
     private final Path target;
@@ -36,15 +36,10 @@ public final class LasWriter implements AutoCloseable {
     private boolean closed;
 
     public LasWriter(LasReader reader, Path target, boolean overwrite) throws IOException {
-        this(reader.path, reader.source, reader.header(), reader::finished, target, overwrite);
+        this(reader.path, reader.data, reader.header(), reader::finished, target, overwrite, false);
     }
 
-    LasWriter(Path sourcePath, FileChannel source, LasHeader header, BooleanSupplier sourceFinished,
-              Path target, boolean overwrite) throws IOException {
-        this(sourcePath, source, header, sourceFinished, target, overwrite, false);
-    }
-
-    LasWriter(Path sourcePath, FileChannel source, LasHeader header, BooleanSupplier sourceFinished,
+    LasWriter(Path sourcePath, PositionalSource source, LasHeader header, BooleanSupplier sourceFinished,
               Path target, boolean overwrite, boolean appendHeightAboveGround) throws IOException {
         this.sourcePath = sourcePath;
         this.source = source;
@@ -128,6 +123,11 @@ public final class LasWriter implements AutoCloseable {
 
     /** Complete the header and publish the output after verified source EOF. */
     public void finish() throws IOException {
+        prepare();
+        publishPrepared();
+    }
+
+    void prepare() throws IOException {
         if (closed || !sourceFinished.getAsBoolean()) {
             throw new IOException("LAS output requires a complete source scan");
         }
@@ -162,6 +162,12 @@ public final class LasWriter implements AutoCloseable {
             channel.write(outputHeader);
         }
         output.close();
+    }
+
+    void publishPrepared() throws IOException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("LAS output cancelled");
+        }
         checkTarget();
         if (overwrite) {
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -180,7 +186,7 @@ public final class LasWriter implements AutoCloseable {
                 if (!extended && extraBytes != null && record.start() == extraBytes.existingStart) {
                     writeExtraBytesVlr();
                 } else {
-                    transfer(record.start(), record.payload() - record.start() + record.length());
+                    source.transferTo(record.start(), record.payload() - record.start() + record.length(), channel);
                 }
                 count[0]++;
             }
@@ -190,7 +196,7 @@ public final class LasWriter implements AutoCloseable {
                 writeExtraBytesVlr();
                 count[0]++;
             }
-            transfer(end, header.pointOffset() - end);
+            source.transferTo(end, header.pointOffset() - end, channel);
         }
         return count[0];
     }
@@ -202,20 +208,9 @@ public final class LasWriter implements AutoCloseable {
         }
     }
 
-    private void transfer(long offset, long remaining) throws IOException {
-        while (remaining > 0) {
-            long written = source.transferTo(offset, remaining, channel);
-            if (written <= 0) {
-                throw new IOException("Cannot copy LAS metadata at byte " + offset);
-            }
-            remaining -= written;
-            offset += written;
-        }
-    }
-
     private void checkTarget() throws IOException {
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            if (Files.exists(target) && Files.isSameFile(sourcePath, target)) {
+            if (sourcePath != null && Files.exists(target) && Files.isSameFile(sourcePath, target)) {
                 throw new IOException("LAS input and output refer to the same file");
             }
             if (!overwrite) {

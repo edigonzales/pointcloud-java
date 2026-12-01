@@ -3,7 +3,6 @@ package pointcloud;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Locale;
@@ -29,7 +28,7 @@ final class LasExtraBytes {
         this.vlr = vlr;
     }
 
-    static LasExtraBytes appendHeightAboveGround(LasHeader header, FileChannel source) throws IOException {
+    static LasExtraBytes appendHeightAboveGround(LasHeader header, PositionalSource source) throws IOException {
         if (header.recordLength() > 0xffff - VALUE_BYTES) {
             throw new IOException("LAS point record length exceeds unsigned 16-bit range with " + HAG_NAME);
         }

@@ -16,6 +16,10 @@ public final class LasHeader {
     final byte[] laszip;
 
     LasHeader(FileChannel source) throws IOException {
+        this(PositionalSource.file(source));
+    }
+
+    LasHeader(PositionalSource source) throws IOException {
         fileSize = source.size();
         var base = read(source, 0, 227);
         if (base.getInt(0) != 0x4653414c) {
@@ -170,7 +174,7 @@ public final class LasHeader {
     }
 
     /** Visit metadata in file order. Payloads stay on disk. */
-    long visitMetadata(FileChannel source, boolean extended, RecordVisitor visitor) throws IOException {
+    long visitMetadata(PositionalSource source, boolean extended, RecordVisitor visitor) throws IOException {
         int baseSize = extended ? 60 : 54;
         long start = extended ? evlrStart() : bytes.capacity();
         long count = extended ? evlrCount() : uint(bytes, 100);
@@ -216,19 +220,13 @@ public final class LasHeader {
         void accept(VariableRecord vlr) throws IOException;
     }
 
-    static ByteBuffer read(FileChannel source, long position, int size) throws IOException {
+    static ByteBuffer read(PositionalSource source, long position, int size) throws IOException {
         return readFully(source, position, ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN));
     }
 
-    static ByteBuffer readFully(FileChannel source, long position, ByteBuffer target) throws IOException {
+    static ByteBuffer readFully(PositionalSource source, long position, ByteBuffer target) throws IOException {
         int start = target.position();
-        while (target.hasRemaining()) {
-            int read = source.read(target, position);
-            if (read < 0) {
-                throw new EOFException("Unexpected end of LAS file at byte " + position);
-            }
-            position += read;
-        }
+        source.readFully(position, target);
         return target.flip().position(start);
     }
 

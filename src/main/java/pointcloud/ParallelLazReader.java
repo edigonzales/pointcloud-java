@@ -17,7 +17,7 @@ import java.util.concurrent.Future;
 
 /** Decodes indexed LAZ chunks on worker-local decoders and returns batches in file order. */
 final class ParallelLazReader implements Closeable {
-    private static final long MAX_CHUNK_BYTES = 8L << 20;
+    static final int MAX_CHUNK_BYTES = 8 << 20;
 
     static Pipeline.BatchInput open(Path path, int batchSize, int workers) throws IOException {
         return workers == 1 ? Pipeline.openSequential(path, batchSize) : open(path, batchSize, workers, true);
@@ -61,9 +61,17 @@ final class ParallelLazReader implements Closeable {
     static Pipeline.BatchInput openChunks(FileChannel channel, LasHeader header, int chunks, int[] selected,
                                           long points, int capacity, int workers, LazDecoder.ChunkTable table,
                                           LazDecoder.RawBounds bounds) {
-        var reader = new ParallelLazReader(channel, header, chunks, selected, points, capacity,
+        var reader = new ParallelLazReader(channel, null, null, header, chunks, selected, points, capacity,
                 Math.min(workers, chunks), table, bounds);
-        return new Pipeline.BatchInput(header, channel, reader::readBatch, reader::finished, reader);
+        return new Pipeline.BatchInput(header, PositionalSource.file(channel), reader::readBatch, reader::finished, reader);
+    }
+
+    static Pipeline.BatchInput openGroups(HttpRangeSource source, LasHeader header, CopcReader.ChunkGroup[] groups,
+                                          long points, int capacity, int workers, LazDecoder.ChunkTable table,
+                                          LazDecoder.RawBounds bounds) {
+        var reader = new ParallelLazReader(null, source, groups, header, groups.length, null, points, capacity,
+                Math.min(workers, groups.length), table, bounds);
+        return new Pipeline.BatchInput(header, source, reader::readBatch, reader::finished, reader);
     }
 
     static int chunkCapacity(LasHeader header, LazDecoder index, int chunks, int[] selected) {
@@ -88,10 +96,10 @@ final class ParallelLazReader implements Closeable {
                 h.pointFormat(), h.recordLength(), h.laszip, table);
     }
 
-    private DecodedChunk decode(LazDecoder decoder, int index, PointBatch batch) throws IOException {
+    private int decodeChunk(LazDecoder decoder, int index, PointBatch batch) throws IOException {
         decoder.startChunk(index);
         int points = Math.toIntExact(decoder.chunk(index).points());
-        batch.records.clear().limit(points * batch.header.recordLength());
+        batch.records.limit(batch.records.position() + points * header.recordLength());
         for (int i = 0; i < points; i++) {
             if ((i & 1023) == 0 && Thread.currentThread().isInterrupted()) {
                 throw new InterruptedIOException("LAZ chunk decoding cancelled");
@@ -103,14 +111,15 @@ final class ParallelLazReader implements Closeable {
         if (decoder.read(batch.records)) {
             throw new IOException("Wrong point count in chunk " + index);
         }
-        batch.size = batch.records.position() / header.recordLength();
-        return new DecodedChunk(batch, points);
+        return points;
     }
 
     private record DecodedChunk(PointBatch batch, int points) {}
     private record Job(int index, PointBatch batch, CompletableFuture<DecodedChunk> result) {}
 
     private final FileChannel channel;
+    private final HttpRangeSource remote;
+    private final CopcReader.ChunkGroup[] groups;
     private final LasHeader header;
     private final int chunks;
     private final int[] selected;
@@ -127,10 +136,13 @@ final class ParallelLazReader implements Closeable {
     private boolean finished;
     private IOException failure;
 
-    private ParallelLazReader(FileChannel channel, LasHeader header, int chunks, int[] selected, long points,
+    private ParallelLazReader(FileChannel channel, HttpRangeSource remote, CopcReader.ChunkGroup[] groups,
+                              LasHeader header, int chunks, int[] selected, long points,
                               int capacity, int workerCount, LazDecoder.ChunkTable sharedTable,
                               LazDecoder.RawBounds bounds) {
         this.channel = channel;
+        this.remote = remote;
+        this.groups = groups;
         this.header = header;
         this.chunks = chunks;
         this.selected = selected;
@@ -156,22 +168,37 @@ final class ParallelLazReader implements Closeable {
 
     private void work(ArrayBlockingQueue<Job> queue, LazDecoder.ChunkTable sharedTable) throws IOException {
         LazDecoder workerDecoder = null;
+        var cursor = remote == null ? null : new CopcByteStream(remote, header.pointEnd());
         try {
             while (!Thread.currentThread().isInterrupted()) {
                 Job job = queue.take();
                 try {
-                    DecodedChunk chunk;
+                    PointBatch batch = job.batch();
+                    batch.records.clear();
+                    int decoded;
                     if (sharedTable == null) {
                         try (var chunkDecoder = decoder(channel, header, null)) {
-                            chunk = decode(chunkDecoder, job.index(), job.batch());
+                            decoded = decodeChunk(chunkDecoder, job.index(), batch);
                         }
                     } else {
                         if (workerDecoder == null) {
-                            workerDecoder = decoder(channel, header, sharedTable);
+                            workerDecoder = cursor == null ? decoder(channel, header, sharedTable)
+                                    : CopcReader.decoder(remote, cursor, header, sharedTable);
                         }
-                        chunk = decode(workerDecoder, job.index(), job.batch());
+                        if (cursor == null) {
+                            decoded = decodeChunk(workerDecoder, job.index(), batch);
+                        } else {
+                            var group = groups[job.index()];
+                            cursor.loadGroup(group.offset(), group.byteEnd());
+                            decoded = 0;
+                            for (int index = group.first(); index < group.end(); index++) {
+                                cursor.selectChunk(workerDecoder.chunk(index));
+                                decoded += decodeChunk(workerDecoder, index, batch);
+                            }
+                        }
                     }
-                    job.result().complete(chunk);
+                    batch.size = batch.records.position() / header.recordLength();
+                    job.result().complete(new DecodedChunk(batch, decoded));
                 } catch (IOException | RuntimeException | Error failed) {
                     job.result().completeExceptionally(failed);
                     return;

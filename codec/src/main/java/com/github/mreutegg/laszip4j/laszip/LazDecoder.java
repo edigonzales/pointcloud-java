@@ -28,6 +28,17 @@ public final class LazDecoder implements AutoCloseable {
     /** Reuse a chunk table previously validated on this same open FileChannel. */
     public LazDecoder(FileChannel source, long offset, long end, long count, int format, int length,
                       byte[] vlr, ChunkTable table) throws IOException {
+        this(source, source, null, offset, end, count, format, length, vlr, table);
+    }
+
+    /** Decode an indexed source through a cursor with absolute file offsets. */
+    public LazDecoder(Object source, ByteStreamIn cursor, long offset, long end, long count, int format, int length,
+                      byte[] vlr, ChunkTable table) throws IOException {
+        this(source, null, cursor, offset, end, count, format, length, vlr, table);
+    }
+
+    private LazDecoder(Object source, FileChannel channel, ByteStreamIn cursor, long offset, long end, long count,
+                       int format, int length, byte[] vlr, ChunkTable table) throws IOException {
         if (table != null && (table.source != source || table.offset != offset || table.end != end
                 || table.count != count || table.format != format || table.length != length
                 || !Arrays.equals(table.vlr, vlr))) {
@@ -62,7 +73,7 @@ public final class LazDecoder implements AutoCloseable {
         this.count = count;
         limit = count;
         records = new PointDataRecord[zip.num_items];
-        stream = new ByteStreamInFile(source, end);
+        stream = cursor != null ? cursor : new ByteStreamInFile(channel, end);
         try {
             if (!stream.seek(offset) || !reader.init(stream)) {
                 throw new IOException("Cannot start LAZ decoder");
@@ -87,7 +98,7 @@ public final class LazDecoder implements AutoCloseable {
 
     /** Read-only chunk index that remains usable after the validating decoder closes. */
     public static final class ChunkTable {
-        private final FileChannel source;
+        private final Object source;
         private final long offset;
         private final long end;
         private final long count;
@@ -97,7 +108,7 @@ public final class LazDecoder implements AutoCloseable {
         private final long[] starts;
         private final int[] totals;
 
-        private ChunkTable(FileChannel source, long offset, long end, long count, int format, int length, byte[] vlr,
+        private ChunkTable(Object source, long offset, long end, long count, int format, int length, byte[] vlr,
                            LASreadPoint reader) {
             this.source = source;
             this.offset = offset;

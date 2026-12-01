@@ -2170,3 +2170,45 @@ Rohmessungen bleiben zur Einordnung erhalten.
   Dateivergleich stehen unter `.cache/copc-jvm/rollback`.
 
 [Messungen zum Metadatenpfad](experiments.md#copc-optimierung-auf-der-standard-jvm)
+
+## COPC über HTTP(S)
+
+1. Dezember 2026. Basis `dfe6e63`. `readers.copc` liest lokale
+Dateien und HTTP(S)-URLs. Die HTTP-Sitzung bindet alle Teilabrufe
+mit `If-Match` an den starken ETag des Servers. Lokale Reader
+behalten ihre Dateikanäle und den gemappten LAZ-Zugriff. Die kleine
+positionsbasierte Bytequelle dient der gemeinsamen Indexprüfung und
+den Metadatenoperationen. Sie vermeidet ein zweites LAS-/COPC-Layout
+und ein lokales Abbild der entfernten Datei.
+
+- `./gradlew clean check` und `./gradlew installDist` bestanden mit
+  Temurin 25.0.3+9 und Gradle 9.9.1. Alle 301 Produkttests bestanden
+  in 5,103 s summierter Suitezeit. 26 direkte HTTP-Tests prüfen
+  Gruppen, Grenzen, Fehlerfälle, Abbruch und den entfernten CRS-Zugriff.
+  Die erste Direktprüfung fand eine abweichende `pointsRead`-Zahl für
+  leere Ausschnitte. Leere und belegte Ausschnitte verwenden nun dieselbe
+  Zählung. Auch die positive Batchgrösse wird vor dem ersten GET geprüft.
+  Die geänderten Aufrufer im Experimentmodul kompilierten mit.
+- `tools/check-copc-http-memory.py` erzeugte mit PDAL 2.10.2 zwei
+  Chunks mit insgesamt 30’000 Punkten. Der grosse Chunk umfasst
+  23’153’479 komprimierte Bytes und wird in drei Teilanfragen geladen.
+  Mit `-Xmx512m` lieferten ein und vier angeforderte Worker dieselben
+  LAS- und JSON-Dateien wie der lokale Lauf. Die Dateiauswahl verwendet
+  dabei die serielle Dekodierung.
+- Die unabhängige PDAL-2.10.2-Produktsuite verglich 496’586
+  vollständige Rohrecords bytegenau. SIGTERM ergab Exit 143 mit
+  bereinigter temporärer Ausgabe. Der Referenzbuild verwendet eine
+  passende PROJ-9.8.1-Datenbank und für HTTPS das System-CA-Bundle.
+- Der HTTPS-Modus von `tools/check-copc.py` prüfte Autzen sowie St. Gallen XY und
+  XYZ mit je einem und vier Workern. LAS und JSON waren lokal und über
+  HTTPS bytegleich. Die drei erwarteten Trefferzahlen von 67’557,
+  1’528’505 und 106’001 sowie Rohrecords, Quantisierung und CRS stimmten
+  mit PDAL 2.10.2 überein. Die Java-Punktdatenabrufe ergaben 6, 25 und
+  25 GETs. Abnahmeprotokolle und Rohmessungen liegen in `.cache/copc/http`.
+- Je 60 lokale und HTTPS-Zeitmessungen sind abgeschlossen. Lokal lagen
+  fünf der sechs Wandzeitmediane innerhalb von 1,8 % zur Basis. St. Gallen
+  XYZ mit vier Workern lag bei +4,7 % und überlappenden Zeitspannen. Über
+  HTTPS war Java mit vier Workern in St. Gallen XY schneller. PDAL war mit
+  vier Workern in Autzen und St. Gallen XYZ schneller.
+
+[HTTPS-Abnahme und Laufzeiten](experiments.md#copc-über-https)
