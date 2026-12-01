@@ -7,10 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Locale;
 
-/** Extra Bytes VLR for LAS output with an appended HeightAboveGround value. */
+/** Extra Bytes VLR for LAS output with an appended scalar. */
 final class LasExtraBytes {
-    static final String HAG_NAME = "HeightAboveGround";
-    static final int VALUE_BYTES = Double.BYTES;
     private static final String USER_ID = "LASF_Spec";
     private static final int RECORD_ID = 4;
     private static final int HEADER_BYTES = 54;
@@ -28,9 +26,10 @@ final class LasExtraBytes {
         this.vlr = vlr;
     }
 
-    static LasExtraBytes appendHeightAboveGround(LasHeader header, PositionalSource source) throws IOException {
-        if (header.recordLength() > 0xffff - VALUE_BYTES) {
-            throw new IOException("LAS point record length exceeds unsigned 16-bit range with " + HAG_NAME);
+    static LasExtraBytes appendScalar(LasHeader header, PositionalSource source, String name, int type)
+            throws IOException {
+        if (header.recordLength() > 0xffff - SCALAR_WIDTHS[type - 1]) {
+            throw new IOException("LAS point record length exceeds unsigned 16-bit range with " + name);
         }
 
         var records = new LasHeader.VariableRecord[1];
@@ -64,11 +63,11 @@ final class LasExtraBytes {
             existingPayload = (int) existing.length();
             original = LasHeader.read(source, existing.start(), HEADER_BYTES + existingPayload);
             for (int start = HEADER_BYTES; start < original.limit(); start += DESCRIPTOR_BYTES) {
-                String name = descriptorName(original, start);
-                if (HAG_NAME.equalsIgnoreCase(name)) {
-                    throw new IOException("LAS Extra Bytes already contain " + HAG_NAME);
+                String existingName = descriptorName(original, start);
+                if (name.equalsIgnoreCase(existingName)) {
+                    throw new IOException("LAS Extra Bytes already contain " + name);
                 }
-                names.add(name.toLowerCase(Locale.ROOT));
+                names.add(existingName.toLowerCase(Locale.ROOT));
                 int width = descriptorWidth(original, start);
                 if (width > tail) {
                     throw new IOException("LAS Extra Bytes descriptors exceed the point record's extra bytes");
@@ -80,7 +79,7 @@ final class LasExtraBytes {
         int opaqueDescriptors = (tail + MAX_OPAQUE_WIDTH - 1) / MAX_OPAQUE_WIDTH;
         int payload = existingPayload + (opaqueDescriptors + 1) * DESCRIPTOR_BYTES;
         if (payload > MAX_VLR_PAYLOAD) {
-            throw new IOException("LAS Extra Bytes VLR payload exceeds unsigned 16-bit range with " + HAG_NAME);
+            throw new IOException("LAS Extra Bytes VLR payload exceeds unsigned 16-bit range with " + name);
         }
         int originalBytes = original == null ? 0 : original.capacity();
         int vlrBytes = HEADER_BYTES + payload;
@@ -101,15 +100,15 @@ final class LasExtraBytes {
         result.position(HEADER_BYTES + existingPayload);
         int suffix = 0;
         while (tail > 0) {
-            String name;
+            String opaqueName;
             do {
-                name = "UndocumentedExtraBytes" + ++suffix;
-            } while (!names.add(name.toLowerCase(Locale.ROOT)));
+                opaqueName = "UndocumentedExtraBytes" + ++suffix;
+            } while (!names.add(opaqueName.toLowerCase(Locale.ROOT)));
             int width = Math.min(tail, MAX_OPAQUE_WIDTH);
-            putDescriptor(result, name, 0, width);
+            putDescriptor(result, opaqueName, 0, width);
             tail -= width;
         }
-        putDescriptor(result, HAG_NAME, 10, 0);
+        putDescriptor(result, name, type, 0);
         return new LasExtraBytes(existing == null ? -1 : existing.start(), result.array());
     }
 

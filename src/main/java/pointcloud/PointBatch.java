@@ -11,6 +11,7 @@ public final class PointBatch {
     int size;
     // Bound by the pipeline only while the consumer processes this batch.
     double[] heightAboveGround;
+    byte[] outlier;
 
     PointBatch(LasHeader header, int capacity) {
         this.header = header;

@@ -48,6 +48,8 @@ public final class Pipeline {
     private static final String HAG_DEM = "filters.hag_dem";
     private static final String HAG_TIN = "filters.hag_tin";
     private static final String HAG_REQUIRED = " requires a preceding " + HAG_DEM + " or " + HAG_TIN + " stage";
+    private static final String RADIUS_OUTLIER = "filters.radius_outlier";
+    private static final String OUTLIER_REQUIRED = " requires a preceding " + RADIUS_OUTLIER + " stage";
     private static final String RASTER_WRITER = "writers.raster";
     private static final String DTM_WRITER = "writers.dtm";
     private static final int MAX_HEIGHT_THRESHOLDS = 8;
@@ -58,7 +60,8 @@ public final class Pipeline {
                          List<StageStatistics> statistics,
                          @JsonAdapter(value = OmitNull.class, nullSafe = false) Long pointsBinned,
                          @JsonAdapter(value = OmitNull.class, nullSafe = false) TerrainStatistics dtm,
-                         @JsonAdapter(value = OmitNull.class, nullSafe = false) HagTinStatistics hagTin) {
+                         @JsonAdapter(value = OmitNull.class, nullSafe = false) HagTinStatistics hagTin,
+                         @JsonAdapter(value = OmitNull.class, nullSafe = false) OutlierStatistics outlier) {
         public Result(long pointsRead, long pointsSelected, long pointsWritten, List<StageStatistics> statistics) {
             this(pointsRead, pointsSelected, pointsWritten, statistics, null);
         }
@@ -72,9 +75,16 @@ public final class Pipeline {
                       List<StageStatistics> statistics, Long pointsBinned, TerrainStatistics dtm) {
             this(pointsRead, pointsSelected, pointsWritten, statistics, pointsBinned, dtm, null);
         }
+
+        public Result(long pointsRead, long pointsSelected, long pointsWritten, List<StageStatistics> statistics,
+                      Long pointsBinned, TerrainStatistics dtm, HagTinStatistics hagTin) {
+            this(pointsRead, pointsSelected, pointsWritten, statistics, pointsBinned, dtm, hagTin, null);
+        }
     }
 
     public record HagTinStatistics(int groundPoints, int uniqueGroundPoints, long pointsWithoutSupport) {}
+
+    public record OutlierStatistics(int pointsEvaluated, int pointsMarked) {}
 
     public record TerrainStatistics(int supportPoints, int cellsCovered, int cellsNoData,
                                     @JsonAdapter(value = OmitNull.class, nullSafe = false) Integer cellsFilledNearest) {
@@ -131,7 +141,9 @@ public final class Pipeline {
     private final Path supportOutput;
     private final HagStage hag;
     private final VoxelStage voxel;
+    private final OutlierStage outlier;
     private final boolean appendHeightAboveGround;
+    private final boolean appendOutlier;
     private final GroundGridWriter.Grid rasterGrid;
     private final TerrainWriter.Grid terrainGrid;
     private final JsonArray stages;
@@ -180,6 +192,7 @@ public final class Pipeline {
         JsonObject writer = stageObject(stages.get(position - 1), position);
         String type = type(writer, position);
         boolean appendHeight = false;
+        boolean appendOutlierFlag = false;
         try {
             rasterGrid = type.equals(RASTER_WRITER) ? parseRasterGrid(writer) : null;
             terrainGrid = type.equals(DTM_WRITER) ? parseTerrainGrid(writer) : null;
@@ -189,12 +202,13 @@ public final class Pipeline {
                 case "writers.las" -> {
                     options(writer, "filename", "forward", "compression", "extra_dims");
                     exact(writer, "forward", "all");
-                    appendHeight = switch (string(writer, "extra_dims")) {
-                        case "all" -> false;
-                        case "HeightAboveGround=double", "HeightAboveGround=float64" -> true;
+                    switch (string(writer, "extra_dims")) {
+                        case "all" -> { }
+                        case "HeightAboveGround=double", "HeightAboveGround=float64" -> appendHeight = true;
+                        case "Outlier=uint8" -> appendOutlierFlag = true;
                         default -> throw new IllegalArgumentException(
-                                "extra_dims must be 'all', 'HeightAboveGround=double' or 'HeightAboveGround=float64'");
-                    };
+                                "extra_dims must be 'all', 'HeightAboveGround=double', 'HeightAboveGround=float64' or 'Outlier=uint8'");
+                    }
                     if (bool(writer, "compression", false)) {
                         throw new IllegalArgumentException("compression must be false");
                     }
@@ -214,6 +228,7 @@ public final class Pipeline {
         }
         HagStage foundHag = null;
         VoxelStage foundVoxel = null;
+        OutlierStage foundOutlier = null;
         for (int i = 1; i < position - 1; i++) {
             if (stages.get(i) instanceof JsonObject stage) {
                 String filter = type(stage, i + 1);
@@ -222,6 +237,11 @@ public final class Pipeline {
                         throw atStage(i + 1, filter, "only one HeightAboveGround stage is supported");
                     }
                     foundHag = HAG_DEM.equals(filter) ? parseHagDem(stage, i + 1) : parseHagTin(stage, i + 1);
+                } else if (RADIUS_OUTLIER.equals(filter)) {
+                    if (foundOutlier != null) {
+                        throw atStage(i + 1, filter, "only one " + filter + " stage is supported");
+                    }
+                    foundOutlier = parseOutlier(stage, i + 1);
                 } else if (VoxelSelection.TYPE.equals(filter)) {
                     if (foundVoxel != null) {
                         throw atStage(i + 1, filter, "only one " + filter + " stage is supported");
@@ -241,11 +261,19 @@ public final class Pipeline {
         }
         hag = foundHag;
         voxel = foundVoxel;
+        outlier = foundOutlier;
         if (hag instanceof HagTinStage tin && voxel != null) {
             throw atStage(tin.position(), HAG_TIN, "cannot be combined with " + VoxelSelection.TYPE);
         }
+        if (outlier != null && (voxel != null || hag instanceof HagTinStage)) {
+            String other = voxel != null ? VoxelSelection.TYPE : HAG_TIN;
+            throw atStage(outlier.position(), RADIUS_OUTLIER, "cannot be combined with " + other);
+        }
         if (appendHeight && hag == null) {
             throw atStage(position, type, "HeightAboveGround export" + HAG_REQUIRED);
+        }
+        if (appendOutlierFlag && outlier == null) {
+            throw atStage(position, type, "Outlier export" + OUTLIER_REQUIRED);
         }
         if (rasterGrid != null && rasterGrid.dimension() == Dimension.HeightAboveGround) {
             if (hag == null) {
@@ -261,6 +289,7 @@ public final class Pipeline {
             }
         }
         appendHeightAboveGround = appendHeight;
+        appendOutlier = appendOutlierFlag;
     }
 
     public static Pipeline read(Path path) throws IOException {
@@ -390,6 +419,10 @@ public final class Pipeline {
                     && (hag == null || filter.stage < hag.position())) {
                 throw atStage(filter.stage, filter.type, "HeightAboveGround" + HAG_REQUIRED);
             }
+            if (filter.dimensions.contains(Dimension.Outlier)
+                    && (outlier == null || filter.stage < outlier.position())) {
+                throw atStage(filter.stage, filter.type, "Outlier" + OUTLIER_REQUIRED);
+            }
             filters[i] = filter;
         }
         checkDemOutputAlias();
@@ -428,6 +461,9 @@ public final class Pipeline {
         if (hag instanceof HagTinStage stage) {
             return runHagTin(batchSize, overwrite, inputs, resultOutput, filters, diagnostics, stage);
         }
+        if (outlier != null) {
+            return runOutlier(batchSize, overwrite, inputs, resultOutput, filters, diagnostics);
+        }
         try (var reader = inputs.open(input, batchSize)) {
             bindFilters(filters, reader);
             return write(reader, reader.reader(), filters, 0, overwrite, resultOutput);
@@ -437,7 +473,7 @@ public final class Pipeline {
     private void bindFilters(Filter[] filters, BatchInput reader) throws IOException {
         validateDimensions(filters, reader.header());
         if (hag instanceof HagDemStage dem) {
-            bindHag(filters, dem.open(reader));
+            bindSelection(filters, dem.position(), dem.open(reader));
         }
     }
 
@@ -455,8 +491,8 @@ public final class Pipeline {
         }
     }
 
-    private void bindHag(Filter[] filters, Expression.Selection selection) {
-        int index = hag.position() - 2;
+    private static void bindSelection(Filter[] filters, int position, Expression.Selection selection) {
+        int index = position - 2;
         var filter = filters[index];
         filters[index] = new Filter(filter.stage, filter.type, filter.dimensions, selection, null);
     }
@@ -511,7 +547,7 @@ public final class Pipeline {
             }
             long tinEnd = System.nanoTime();
             checkInputStamp(stamp, stage::failure, "height above ground calculation");
-            bindHag(filters, new HagTinEvaluation(stage, ground));
+            bindSelection(filters, stage.position(), new HagTinEvaluation(stage, ground));
             try (var reader = inputs.open(input, batchSize)) {
                 if (!reader.header().copyHeader().equals(header.copyHeader())) {
                     throw stage.failure("input LAS header changed between scans", null);
@@ -530,6 +566,88 @@ public final class Pipeline {
                 }
                 return result;
             }
+        }
+    }
+
+    private Result runOutlier(int batchSize, boolean overwrite, InputFactory inputs, ResultOutput resultOutput,
+                              Filter[] filters, Consumer<String> diagnostics) throws IOException {
+        long start = System.nanoTime();
+        outlier.checkInterrupted();
+        var stamp = inputStamp(outlier::failure);
+        LasHeader header;
+        RadiusOutliers points;
+        boolean prefixHag = hag != null && hag.position() < outlier.position();
+        try (var reader = inputs.open(input, batchSize)) {
+            header = reader.header();
+            validateDimensions(filters, header);
+            if (prefixHag && hag instanceof HagDemStage dem) {
+                bindSelection(filters, dem.position(), dem.open(reader));
+            }
+            var prefix = preliminaryFilters(filters, outlier.position() - 2);
+            points = new RadiusOutliers(header, outlier.radius(), outlier.minK());
+            collectOutlierPoints(reader, prefix, points, prefixHag);
+        } catch (IOException failure) {
+            throw outlier.failure(failure.getMessage(), failure);
+        }
+        checkInputStamp(stamp, outlier::failure, "outlier detection");
+        long collectEnd = System.nanoTime();
+        long indexTime;
+        try {
+            indexTime = points.prepare();
+        } catch (IOException failure) {
+            throw outlier.failure(failure.getMessage(), failure);
+        }
+        long markEnd = System.nanoTime();
+        checkInputStamp(stamp, outlier::failure, "outlier detection");
+        var replay = new OutlierReplay(outlier, points);
+        bindSelection(filters, outlier.position(), replay);
+        try (var reader = inputs.open(input, batchSize)) {
+            if (!reader.header().copyHeader().equals(header.copyHeader())) {
+                throw outlier.failure("input LAS header changed between scans", null);
+            }
+            if (!prefixHag && hag instanceof HagDemStage dem) {
+                bindSelection(filters, dem.position(), dem.open(reader));
+            }
+            var result = write(reader, reader.reader(), filters, 0, overwrite, (metadata, finish) -> {
+                outlier.checkInterrupted();
+                if (!reader.finished().getAsBoolean()) {
+                    throw outlier.failure("outlier detection requires a complete second scan", null);
+                }
+                replay.checkComplete();
+                checkInputStamp(stamp, outlier::failure, "outlier detection");
+                resultOutput.publish(metadata, finish);
+            });
+            if (diagnostics != null) {
+                diagnostics.accept("Outlier phase times (ns): collect=" + (collectEnd - start)
+                        + " index=" + indexTime + " mark=" + (markEnd - collectEnd - indexTime)
+                        + " replay=" + (System.nanoTime() - markEnd));
+            }
+            return result;
+        }
+    }
+
+    private void collectOutlierPoints(BatchInput reader, Filter[] prefix, RadiusOutliers points,
+                                      boolean prefixHag) throws IOException {
+        double[] heights = null;
+        for (var batch = reader.reader().readBatch(); batch != null; batch = reader.reader().readBatch()) {
+            if (prefixHag) {
+                heights = bindHeights(batch, heights);
+            }
+            try {
+                for (int point = 0; point < batch.size(); point++) {
+                    if ((point & 4095) == 0) {
+                        outlier.checkInterrupted();
+                    }
+                    if (keeps(prefix, 0, prefix.length, batch, point)) {
+                        points.add(batch, point);
+                    }
+                }
+            } finally {
+                batch.heightAboveGround = null;
+            }
+        }
+        if (!reader.finished().getAsBoolean()) {
+            throw new IOException("outlier detection requires a complete first scan");
         }
     }
 
@@ -659,11 +777,12 @@ public final class Pipeline {
              var support = openSupportTiff(tiff);
              var writer = output == null || tiff != null ? null
                      : new LasWriter(input, reader.data(), reader.header(), reader.finished(), output,
-                           overwrite, appendHeightAboveGround)) {
+                           overwrite, appendHeightAboveGround, appendOutlier)) {
             var raster = rasterGrid == null ? null : new GroundGridWriter(tiff, rasterGrid);
             var terrain = terrainGrid == null ? null : new TerrainWriter(tiff, terrainGrid, reader.header());
             long selected = 0;
             double[] heights = null;
+            byte[] outlierFlags = null;
             for (var batch = batches.readBatch(); batch != null; batch = batches.readBatch()) {
                 if (hag != null) {
                     hag.checkInterrupted();
@@ -671,20 +790,30 @@ public final class Pipeline {
                         heights = bindHeights(batch, heights);
                     }
                 }
-                for (int point = 0; point < batch.size(); point++) {
-                    if (!keeps(filters, firstFilter, filters.length, batch, point)) {
-                        continue;
+                if (outlier != null) {
+                    if (outlierFlags == null || outlierFlags.length < batch.size()) {
+                        outlierFlags = new byte[batch.capacity()];
                     }
-                    selected++;
-                    if (writer != null) {
-                        writer.write(batch, point);
-                    } else if (raster != null) {
-                        raster.add(batch, point);
-                    } else if (terrain != null) {
-                        terrain.add(batch, point);
-                    }
+                    batch.outlier = outlierFlags;
                 }
-                batch.heightAboveGround = null;
+                try {
+                    for (int point = 0; point < batch.size(); point++) {
+                        if (!keeps(filters, firstFilter, filters.length, batch, point)) {
+                            continue;
+                        }
+                        selected++;
+                        if (writer != null) {
+                            writer.write(batch, point);
+                        } else if (raster != null) {
+                            raster.add(batch, point);
+                        } else if (terrain != null) {
+                            terrain.add(batch, point);
+                        }
+                    }
+                } finally {
+                    batch.heightAboveGround = null;
+                    batch.outlier = null;
+                }
             }
             if (hag != null) {
                 hag.checkInterrupted();
@@ -728,8 +857,13 @@ public final class Pipeline {
                 var evaluation = (HagTinEvaluation) filters[tin.position() - 2].selection;
                 hagTin = evaluation.result();
             }
+            OutlierStatistics outlierStats = null;
+            if (outlier != null) {
+                var replay = (OutlierReplay) filters[outlier.position() - 2].selection;
+                outlierStats = replay.result();
+            }
             var result = new Result(reader.pointsRead().getAsLong(), selected, writer == null ? 0 : writer.pointCount(),
-                    List.copyOf(results), pointsBinned, dtm, hagTin);
+                    List.copyOf(results), pointsBinned, dtm, hagTin, outlierStats);
             resultOutput.publish(result, finish);
             return result;
         }
@@ -780,8 +914,8 @@ public final class Pipeline {
         var dimensions = EnumSet.noneOf(Dimension.class);
         try {
             switch (type) {
-                case HAG_DEM, HAG_TIN -> {
-                    // Each source is bound to its parsed HAG stage before the point stream is processed.
+                case HAG_DEM, HAG_TIN, RADIUS_OUTLIER -> {
+                    // Bound to run-specific state before the stage processes any points.
                     return new Filter(position, type, dimensions, null, null);
                 }
                 case "filters.crop" -> {
@@ -877,6 +1011,23 @@ public final class Pipeline {
         }
     }
 
+    private static OutlierStage parseOutlier(JsonObject stage, int position) {
+        try {
+            options(stage, "radius", "min_k");
+            double radius = stage.has("radius") ? number(stage, "radius") : 1.0;
+            if (radius <= 0) {
+                throw new IllegalArgumentException("radius must be positive");
+            }
+            long minK = integer(stage, "min_k", 2);
+            if (minK > Integer.MAX_VALUE) {
+                throw new IllegalArgumentException("min_k must be a non-negative 32-bit integer");
+            }
+            return new OutlierStage(position, radius, (int) minK);
+        } catch (IllegalArgumentException e) {
+            throw atStage(position, RADIUS_OUTLIER, e.getMessage());
+        }
+    }
+
     private static int groundClass(JsonObject stage) {
         long groundClass = integer(stage, "class", 2);
         if (groundClass > 255) {
@@ -893,13 +1044,7 @@ public final class Pipeline {
         double missing();
 
         default IOException failure(String message, Throwable cause) {
-            String detail = "Stage " + position() + " (" + type() + "): " + message;
-            if (cause instanceof InterruptedIOException || Thread.currentThread().isInterrupted()) {
-                var cancelled = new InterruptedIOException(detail);
-                cancelled.initCause(cause);
-                return cancelled;
-            }
-            return new IOException(detail, cause);
+            return stageFailure(position(), type(), message, cause);
         }
 
         default void checkInterrupted() throws InterruptedIOException {
@@ -1008,6 +1153,53 @@ public final class Pipeline {
 
         HagTinStatistics result() {
             return new HagTinStatistics(ground.supportPoints(), ground.uniqueSupportPoints(), unsupported);
+        }
+    }
+
+    private record OutlierStage(int position, double radius, int minK) {
+        IOException failure(String message, Throwable cause) {
+            return stageFailure(position, RADIUS_OUTLIER, message, cause);
+        }
+
+        void checkInterrupted() throws IOException {
+            if (Thread.currentThread().isInterrupted()) {
+                throw failure("processing cancelled", null);
+            }
+        }
+    }
+
+    private static final class OutlierReplay implements Expression.Selection {
+        private final OutlierStage stage;
+        private final RadiusOutliers points;
+        private int next;
+
+        OutlierReplay(OutlierStage stage, RadiusOutliers points) {
+            this.stage = stage;
+            this.points = points;
+        }
+
+        @Override
+        public boolean keep(PointBatch batch, int point) throws IOException {
+            if ((next & 4095) == 0) {
+                stage.checkInterrupted();
+            }
+            try {
+                batch.outlier[point] = (byte) (points.marked(next, batch, point) ? 1 : 0);
+            } catch (IOException failure) {
+                throw stage.failure(failure.getMessage(), failure);
+            }
+            next++;
+            return true;
+        }
+
+        void checkComplete() throws IOException {
+            if (next != points.size()) {
+                throw stage.failure("outlier input point count changed between scans", null);
+            }
+        }
+
+        OutlierStatistics result() {
+            return new OutlierStatistics(points.size(), points.markedCount());
         }
     }
 
@@ -1326,5 +1518,15 @@ public final class Pipeline {
 
     private static IllegalArgumentException atStage(int position, String type, String error) {
         return new IllegalArgumentException("Stage " + position + " (" + type + "): " + error);
+    }
+
+    private static IOException stageFailure(int position, String type, String message, Throwable cause) {
+        String detail = "Stage " + position + " (" + type + "): " + message;
+        if (cause instanceof InterruptedIOException || Thread.currentThread().isInterrupted()) {
+            var cancelled = new InterruptedIOException(detail);
+            cancelled.initCause(cause);
+            return cancelled;
+        }
+        return new IOException(detail, cause);
     }
 }

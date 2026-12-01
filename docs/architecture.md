@@ -105,10 +105,11 @@ Punktformat geprüft.
 | `filters.expression` | `expression` enthält Dimensionsvergleiche mit endlichen Dezimalliteralen. Unterstützt sind `== != < <= > >=`, `!`, `&&`, `\|\|` und Klammern. Negation bindet vor UND, UND vor ODER. |
 | `filters.decimation` | Ganzzahlige `step` (Standard 1), `offset` (Standard 0) und exklusives `limit` (optional). Zählung ab 0 über die Eingabe dieser Stage. |
 | `filters.voxelcenternearestneighbor` | Positive, endliche XYZ-Kantenlänge `cell` (Standard 1,0) in den Koordinateneinheiten der Eingabe. [Voxel-Ausdünnung](#voxel-ausdünnung) |
+| `filters.radius_outlier` | XYZ-Nachbarschaft mit `radius` und `min_k`. Stellt die binäre Dimension `Outlier` bereit. [Ausreissermarkierung](#ausreissermarkierung) |
 | `filters.hag_dem` | `raster` für ein lokales GeoTIFF. Erzeugt `HeightAboveGround` für nachfolgende Ausdrücke, Statistiken und Raster. [Weitere Optionen](#höhe-über-grund) |
 | `filters.hag_tin` | Gemeinsames TIN aus Bodenpunkten im selben Punktstrom. Erzeugt `HeightAboveGround` am Punkt-XY. [Optionen und Stützung](#höhe-über-grund-aus-bodenpunkten) |
 | `filters.stats` | `dimensions` als kommaseparierte Liste der verfügbaren Dimensionen. Optional `count: "Classification"`. |
-| `writers.las` | `filename` endet auf `.las`, `forward: "all"`, `compression: false` (Standard). `extra_dims: "all"` reicht die Originalrecords durch. Für den Export von `HeightAboveGround` siehe [LAS-Export](#las-export-der-höhe-über-grund). |
+| `writers.las` | `filename` endet auf `.las`, `forward: "all"`, `compression: false` (Standard). `extra_dims: "all"` reicht die Originalrecords durch. Berechnete Werte lassen sich als [Höhe über Grund](#las-export-der-höhe-über-grund) oder [Ausreisserflag](#ausreissermarkierung) anhängen. |
 | `writers.null` | Keine Optionen. Konsumiert den gefilterten Strom. |
 | `writers.raster` | Float64-GeoTIFF. `filename` mit `.tif` oder `.tiff`, `binmode: true`, `resolution`, `origin_x`, `origin_y`, `width` und `height`. Optionen für Bandwahl, Dimension, Füllfenster, NoData und Kompression stehen unter [Rasterausgabe](#rasterausgabe). |
 | `writers.dtm` | Float64-GeoTIFF aus einem Delaunay-Netz. `filename` mit `.tif` oder `.tiff`, `resolution`, `origin_x`, `origin_y`, `width` und `height`. Weitere Optionen unter [TIN-Terrainmodell](#tin-terrainmodell). |
@@ -217,6 +218,43 @@ gestarteten GETs, Wiederholungen und empfangenen Antwortbytes getrennt
 nach Metadaten und Punktdaten. Fehler beim Lesen von Punktdaten oder
 beim Übernehmen von LAS-Metadaten beenden den Lauf vor Veröffentlichung
 von Ergebnis und JSON-Metadaten.
+
+### Ausreissermarkierung
+
+`filters.radius_outlier` prüft für jeden eingehenden Record die Anzahl
+anderer Records mit einem XYZ-Abstand kleiner als `radius`. Der Radius
+ist positiv und endlich in gemeinsamen kartesischen XYZ-Einheiten
+angegeben. Standard sind `radius: 1.0` und `min_k: 2`. `min_k` ist eine
+nichtnegative Ganzzahl. Weitere Records an identischen XYZ zählen einzeln.
+Punkte mit zu wenigen Nachbarn erhalten `Outlier = 1`, übrige Punkte `0`.
+
+Der Vorlauf übernimmt alle Punkte nach den vorgängigen Filtern, bis zu
+vier Millionen Records. Bei einem Zuschnitt mit Stützrand zuerst die
+Nachbarschaft im gepufferten Ausschnitt prüfen und danach auf den Kern
+zuschneiden. Der zweite Durchlauf liefert die Originalrecords in
+Dateireihenfolge. `outlier.pointsEvaluated` und `outlier.pointsMarked`
+zählen die Punkte an der Radius-Stage. `pointsRead` zählt die Quelle einmal.
+
+`Outlier` steht nach der Stage für Ausdrücke und Statistik zur Verfügung.
+`extra_dims: "Outlier=uint8"` hängt einen Typ-1-Deskriptor im LAS-Extra-Bytes-VLR
+und ein Byte pro Record an. Vorhandene Flags, Klassen und Extra Bytes
+bleiben erhalten. Ein bereits deklariertes Extra Byte namens `Outlier`
+führt bei erneutem Anhängen zu einem Fehler. Nach erneutem Einlesen
+reicht `extra_dims: "all"` den gespeicherten Wert durch. Für den Zugriff
+im LAS-1.2-Reader von PDAL dient `use_eb_vlr: true`.
+
+Eine Pipeline kann eine Radius-Stage und `filters.hag_dem` enthalten.
+Für die Kombination mit `filters.hag_tin` oder Voxel-Ausdünnung dient
+eine separat geschriebene LAS als Zwischenergebnis. Das
+[Riedholzer Beispiel](../examples/radius-outlier-riedholz.json) exportiert
+alle Markierungen. Für eine bereinigte Arbeitskopie die Kernauswahl um
+`&& Outlier == 0` ergänzen und `extra_dims: "all"` setzen.
+
+PDAL 2.10.2 `filters.outlier` mit `method: "radius"` verwendet dieselbe
+offene Radiusgrenze und schreibt die Markierung in `Classification`.
+Bei einer vollständig isolierten Auswahl gibt PDAL die ursprünglichen
+Klassen zurück. Java markiert in diesem Fall jeden Record mit `1`.
+[PDAL-Quellcode](https://github.com/PDAL/PDAL/blob/2.10.2/filters/OutlierFilter.cpp#L72-L89)
 
 ### Voxel-Ausdünnung
 

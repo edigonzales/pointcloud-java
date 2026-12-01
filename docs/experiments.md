@@ -2970,3 +2970,75 @@ war die Spitzen-RSS von PDAL niedriger.
 `--benchmark-csv <csv>` aktiviert die 60 Zeitläufe. Laufprotokoll und
 Einzelmessungen liegen in `.cache/hag-tin/benchmark.log` und
 `.cache/hag-tin/benchmark.csv`.
+
+## XYZ-Radius und Ausreissermarkierung
+
+Die Realdatenabnahme verwendet die bekannten 200-m-Kerne in Riedholz
+und im Solothurner Wald. Ein 2-m-Stützrand und `Withheld == 0` bestimmen
+die Nachbarschaftsmenge. Der Vergleich mit PDAL 2.10.2 verwendet
+`method: "radius"`, `radius: 1.003` und `min_k: 2`. Dieser Radius liegt
+zwischen den möglichen exakten Grenzdistanzen der Zentimeter-Rohwerte.
+PDAL markiert mit der in beiden Eingaben freien Vergleichsklasse 31.
+Java speichert `Outlier` als zusätzliches UInt8-Feld in LAS.
+
+| Ausschnitt | Geprüft im Halo | Markiert im Halo | Punkte im Kern | Markiert im Kern |
+| --- | ---: | ---: | ---: | ---: |
+| Riedholz | 1’291’117 | 5’179 | 1’242’568 | 4’844 |
+| Wald | 2’424’011 | 12’849 | 2’328’709 | 12’128 |
+
+Jede Markierung im Kern stimmt mit PDAL überein. Die Prüfungen
+bestätigen Originalrecordbytes, Punktreihenfolge, VLRs, EPSG:2056 und
+den Export als UInt8 über PDAL `use_eb_vlr: true`. Java erzeugt mit
+einem und vier LAZ-Workern bytegleiche LAS und JSON. Der Riedholzer
+Nahtvergleich teilt den Kern bei E 2’610’210. Beide Hälften stimmen mit
+dem zusammenhängenden Lauf überein, mit 639’949 Records im Westen und
+602’619 im Osten.
+
+### Laufzeitvergleich
+
+Fünf rotierende Runden je Variante auf einem M1 mit frischen Prozessen
+und warmem Dateicache. Beide Engines markieren dasselbe Fenster,
+wählen die markierten Kernrecords und erheben X-Statistik mit
+`writers.null`. Die LAS-Kontrolle liest dieselbe bereits vorbereitete
+Halo-LAS. Java läuft mit Temurin 25.0.3+9 unter `-Xmx512m`.
+
+Wandzeit und Prozess-CPU sind Mediane aus je fünf Läufen. Die Spanne
+zeigt Minimum und Maximum. Spitzen-RSS ist der höchste Wert der fünf
+Läufe. Die Ein-Minuten-Systemlast wurde vor und nach jedem Lauf erfasst.
+
+| Ausschnitt | Quelle | Engine | Reader | Wandzeit in s (Spanne) | CPU in s | Spitzen-RSS in MiB | Ein-Minuten-Last |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Riedholz | LAZ | Java | 1 | 4,806 (4,741–4,891) | 5,240 | 196,9 | 2,90–3,89 |
+| Riedholz | LAZ | PDAL | 1 | 12,576 (12,440–12,683) | 13,390 | 549,0 | 3,15–3,74 |
+| Riedholz | LAZ | Java | 4 | 1,611 (1,567–1,651) | 6,550 | 219,0 | 3,09–3,64 |
+| Riedholz | LAZ | PDAL | 4 | 11,311 (11,224–11,524) | 13,520 | 573,0 | 2,90–3,64 |
+| Riedholz | Halo-LAS | Java | 1 | 0,528 (0,492–0,544) | 0,700 | 153,9 | 3,06–3,35 |
+| Riedholz | Halo-LAS | PDAL | 1 | 10,181 (10,100–10,371) | 10,160 | 176,0 | 3,06–3,41 |
+| Wald | LAZ | Java | 1 | 10,537 (10,489–10,888) | 10,960 | 297,1 | 2,64–3,30 |
+| Wald | LAZ | PDAL | 1 | 25,604 (25,082–27,883) | 27,110 | 871,5 | 2,41–3,24 |
+| Wald | LAZ | Java | 4 | 3,277 (3,163–3,631) | 13,040 | 317,2 | 2,92–5,97 |
+| Wald | LAZ | PDAL | 4 | 22,502 (22,260–25,680) | 27,700 | 890,0 | 2,41–19,75 |
+| Wald | Halo-LAS | Java | 1 | 0,871 (0,850–0,966) | 1,040 | 204,4 | 13,89–19,75 |
+| Wald | Halo-LAS | PDAL | 1 | 20,622 (20,036–22,052) | 20,090 | 255,3 | 10,55–19,75 |
+
+| Java-Profil | Reader | Vorlauf in s | Indexaufbau in s | Markierung in s | Zweiter Durchlauf in s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Riedholz LAZ | 1 | 2,253 | 0,054 | 0,097 | 2,227 |
+| Riedholz LAZ | 4 | 0,703 | 0,054 | 0,100 | 0,602 |
+| Riedholz Halo-LAS | 1 | 0,084 | 0,054 | 0,098 | 0,149 |
+| Wald LAZ | 1 | 5,070 | 0,109 | 0,243 | 5,010 |
+| Wald LAZ | 4 | 1,463 | 0,108 | 0,252 | 1,290 |
+| Wald Halo-LAS | 1 | 0,139 | 0,107 | 0,234 | 0,249 |
+
+Bei der LAZ-Pipeline mit vier Readern liegt die Java-Wandzeit im Median
+um den Faktor 7,0 in Riedholz und 6,9 im Wald unter der von PDAL. Die
+Java-Phasenmediane zeigen, dass bei LAZ der Vorlauf und der zweite
+Durchlauf den grössten Teil der Zeit beanspruchen. Im letzten Wald-LAZ-Paar
+stieg die Systemlast, im Wald-LAS-Profil blieb sie bei mindestens 10,55.
+Das schränkt die Aussagekraft der absoluten Zeiten für diese Waldläufe ein.
+
+`python3 tools/check-radius-outlier.py <pdal>` wiederholt die
+Korrektheitsprüfung. `--benchmark-csv <csv>` aktiviert die 60 Zeitläufe.
+Laufprotokoll und Einzelmessungen liegen in
+`.cache/radius-outlier/acceptance.log` und
+`.cache/radius-outlier/benchmark.csv`.

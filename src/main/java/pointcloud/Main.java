@@ -109,7 +109,8 @@ public final class Main {
             }
             var names = new ArrayList<String>();
             for (var dimension : Dimension.values()) {
-                if (dimension.available(header.pointFormat())) {
+                if (dimension != Dimension.Outlier && dimension != Dimension.HeightAboveGround
+                        && dimension.available(header.pointFormat())) {
                     names.add(dimension.name());
                 }
             }
