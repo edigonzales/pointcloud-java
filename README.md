@@ -164,6 +164,19 @@ fehlende Stützung mit `-9999`.
 "$cli" pipeline examples/hag-tin-riedholz.json --laz-workers 4 --metadata build/results/riedholz-hag-tin.json
 ```
 
+Die [Riedholzer Querschnitte](docs/architecture.md#querschnitte-aus-originalpunkten)
+schneiden einen 4 m breiten Streifen von der Wiese über die Uferhecke in
+den Wald. Die LAS erhält die Originalrecords. Die Profil-CSV enthält je
+Punkt Distanz entlang der Achse, seitlichen Abstand, gemessene Höhe und
+mit dem vorbereiteten Riedholzer DTM auch die Höhe über Grund.
+
+```sh
+./gradlew downloadTestData -Ptile=2019-riedholz
+python3 tools/check-height-thresholds.py "$(command -v pdal)" --prepare-dem
+"$cli" pipeline examples/cross-section-riedholz.json --laz-workers 4
+"$cli" pipeline examples/profile-riedholz.json --laz-workers 4
+```
+
 Das [Kronenhöhenmodell](examples/chm-solothurn-forest.json) nutzt das
 vollständige Wald-DTM oben und rastert `HeightAboveGround`.
 Das GeoTIFF enthält die maximale Höhe und die Punktzahl je 0,5-m-Zelle

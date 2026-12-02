@@ -50,6 +50,7 @@ public final class Pipeline {
     private static final String HAG_REQUIRED = " requires a preceding " + HAG_DEM + " or " + HAG_TIN + " stage";
     private static final String RASTER_WRITER = "writers.raster";
     private static final String DTM_WRITER = "writers.dtm";
+    private static final String CROSS_SECTION = "filters.cross_section";
     private static final int MAX_HEIGHT_THRESHOLDS = 8;
     static final Gson JSON = new GsonBuilder().setStrictness(Strictness.STRICT)
             .setPrettyPrinting().serializeNulls().create();
@@ -134,6 +135,7 @@ public final class Pipeline {
     private final boolean appendHeightAboveGround;
     private final GroundGridWriter.Grid rasterGrid;
     private final TerrainWriter.Grid terrainGrid;
+    private final int profileSectionStage;
     private final JsonArray stages;
 
     private Pipeline(JsonArray stages) {
@@ -201,19 +203,30 @@ public final class Pipeline {
                     yield filename(string(writer, "filename"), false);
                 }
                 case RASTER_WRITER, DTM_WRITER -> tiffFilename(writer, "filename");
+                case ProfileCsvOutput.TYPE -> {
+                    options(writer, "filename");
+                    String name = string(writer, "filename");
+                    if (!name.toLowerCase(Locale.ROOT).endsWith(".csv")) {
+                        throw new IllegalArgumentException("filename must end in .csv");
+                    }
+                    yield Path.of(name);
+                }
                 case "writers.null" -> {
                     options(writer);
                     yield null;
                 }
                 case "writers.gdal" -> throw new IllegalArgumentException("change the stage type to " + RASTER_WRITER);
                 default -> throw new IllegalArgumentException(
-                        "expected writers.las, " + RASTER_WRITER + ", " + DTM_WRITER + " or writers.null");
+                        "expected writers.las, " + RASTER_WRITER + ", " + DTM_WRITER + ", "
+                                + ProfileCsvOutput.TYPE + " or writers.null");
             };
         } catch (IllegalArgumentException e) {
             throw atStage(position, type, e.getMessage());
         }
         HagStage foundHag = null;
         VoxelStage foundVoxel = null;
+        int sectionStage = 0;
+        boolean profile = type.equals(ProfileCsvOutput.TYPE);
         for (int i = 1; i < position - 1; i++) {
             if (stages.get(i) instanceof JsonObject stage) {
                 String filter = type(stage, i + 1);
@@ -222,6 +235,11 @@ public final class Pipeline {
                         throw atStage(i + 1, filter, "only one HeightAboveGround stage is supported");
                     }
                     foundHag = HAG_DEM.equals(filter) ? parseHagDem(stage, i + 1) : parseHagTin(stage, i + 1);
+                } else if (profile && CROSS_SECTION.equals(filter)) {
+                    if (sectionStage != 0) {
+                        throw atStage(position, type, "requires exactly one preceding " + CROSS_SECTION + " stage");
+                    }
+                    sectionStage = i + 1;
                 } else if (VoxelSelection.TYPE.equals(filter)) {
                     if (foundVoxel != null) {
                         throw atStage(i + 1, filter, "only one " + filter + " stage is supported");
@@ -239,6 +257,10 @@ public final class Pipeline {
                 }
             }
         }
+        if (profile && sectionStage == 0) {
+            throw atStage(position, type, "requires exactly one preceding " + CROSS_SECTION + " stage");
+        }
+        profileSectionStage = sectionStage;
         hag = foundHag;
         voxel = foundVoxel;
         if (hag instanceof HagTinStage tin && voxel != null) {
@@ -657,9 +679,14 @@ public final class Pipeline {
                          boolean overwrite, ResultOutput resultOutput) throws IOException {
         try (var tiff = openTiff(reader, overwrite);
              var support = openSupportTiff(tiff);
-             var writer = output == null || tiff != null ? null
+             var csv = profileSectionStage == 0 ? null : new ProfileCsvOutput(input, output, overwrite,
+                     (CrossSection) filters[profileSectionStage - 2].selection, hag != null);
+             var writer = output == null || tiff != null || csv != null ? null
                      : new LasWriter(input, reader.data(), reader.header(), reader.finished(), output,
                            overwrite, appendHeightAboveGround)) {
+            if (csv != null) {
+                csv.writeHeader();
+            }
             var raster = rasterGrid == null ? null : new GroundGridWriter(tiff, rasterGrid);
             var terrain = terrainGrid == null ? null : new TerrainWriter(tiff, terrainGrid, reader.header());
             long selected = 0;
@@ -678,6 +705,8 @@ public final class Pipeline {
                     selected++;
                     if (writer != null) {
                         writer.write(batch, point);
+                    } else if (csv != null) {
+                        csv.write(batch, point);
                     } else if (raster != null) {
                         raster.add(batch, point);
                     } else if (terrain != null) {
@@ -706,6 +735,10 @@ public final class Pipeline {
                 writer.prepare();
             }
             OutputFinish finish = tiff != null ? tiff::finish : writer != null ? writer::publishPrepared : null;
+            if (csv != null) {
+                csv.prepare(reader.finished().getAsBoolean());
+                finish = csv::publishPrepared;
+            }
             if (support != null) {
                 finish = () -> {
                     checkSupportDestinations();
@@ -728,7 +761,8 @@ public final class Pipeline {
                 var evaluation = (HagTinEvaluation) filters[tin.position() - 2].selection;
                 hagTin = evaluation.result();
             }
-            var result = new Result(reader.pointsRead().getAsLong(), selected, writer == null ? 0 : writer.pointCount(),
+            var result = new Result(reader.pointsRead().getAsLong(), selected, writer != null ? writer.pointCount()
+                    : csv != null ? selected : 0,
                     List.copyOf(results), pointsBinned, dtm, hagTin);
             resultOutput.publish(result, finish);
             return result;
@@ -787,6 +821,14 @@ public final class Pipeline {
                 case "filters.crop" -> {
                     options(stage, "bounds", "polygon", "outside");
                     return new Filter(position, type, dimensions, crop(stage), null);
+                }
+                case CROSS_SECTION -> {
+                    options(stage, "start", "end", "width");
+                    var start = xyPair(stage, "start");
+                    var end = xyPair(stage, "end");
+                    var section = new CrossSection(number(start.get(0), "start x"), number(start.get(1), "start y"),
+                            number(end.get(0), "end x"), number(end.get(1), "end y"), number(stage, "width"));
+                    return new Filter(position, type, dimensions, section, null);
                 }
                 case "filters.expression" -> {
                     options(stage, "expression");
@@ -1249,6 +1291,14 @@ public final class Pipeline {
             throw new IllegalArgumentException(key + " must be a finite number");
         }
         return value.getAsDouble();
+    }
+
+    private static JsonArray xyPair(JsonObject stage, String key) {
+        var value = stage.get(key);
+        if (value == null || !value.isJsonArray() || value.getAsJsonArray().size() != 2) {
+            throw new IllegalArgumentException(key + " must be an array with two coordinates");
+        }
+        return value.getAsJsonArray();
     }
 
     private static JsonObject stageObject(JsonElement value, int position) {

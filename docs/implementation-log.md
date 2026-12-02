@@ -2255,3 +2255,35 @@ verwenden die bestehenden Pfade.
   zusammen mit CPU, Spitzen-RSS und Systemlast im Messbericht.
 
 [Abnahme und Laufzeiten](experiments.md#höhe-über-grund-mit-gemeinsamem-boden-tin)
+
+## Querschnitte aus Originalpunkten
+
+2. Dezember 2026. Basis `d4daff2`. `filters.cross_section` selektiert mit
+einem geschlossenen, gerichteten XY-Streifen im bestehenden Punktdurchlauf.
+`writers.profile` schreibt Station und Querabstand zu den Originalwerten
+und verwendet die bestehende Ausgabe- und Metadatentransaktion. Der
+LAS-Writer übernimmt die vollständigen selektierten Records.
+
+- `./gradlew clean check` und `./gradlew installDist` bestanden mit Temurin
+  25.0.3+9 und Gradle 9.9.1. Alle 341 Tests bestanden in 5,470 s summierter
+  Suitezeit. Die 19 direkten Tests prüfen unter anderem schräge Grenzen,
+  Umkehrung, HAG, VLR und EVLR, vollständige Raw Records und unveränderte
+  Ziele bei Fehlern nach begonnener Ausgabe.
+- Die unabhängige PDAL-2.10.2-Produktsuite verglich 496’586 vollständige
+  Rohrecords bytegenau. SIGTERM endete mit Exit 143 und bereinigter Ausgabe.
+- Riedholz lieferte 12’261 und St. Gallen 26’942 Referenzrecords. PDAL
+  und Java stimmen in Rohrecord-Häufigkeiten, Quantisierung und CRS
+  überein. Java-Ausgaben mit einem und vier Workern sind bytegleich,
+  bei St. Gallen auch zwischen lokalem Zugriff und HTTPS.
+  CSV-Station und -Querabstand weichen um höchstens 3,06 × 10⁻¹⁰ m
+  von der unabhängigen Referenz ab.
+- Alle 55 Zeitläufe auf dem M1 beendet. Bei vier Workern liegen die
+  Java-/PDAL-Mediane für die komplette LAS-Ausgabe bei 0,833 / 1,622 s
+  in Riedholz und 0,767 / 0,365 s in St. Gallen. Auf vorbereiteter LAS
+  braucht der Querschnitt 0,145 s, der Java-Polygonzuschnitt 0,163 s und
+  PDAL 0,070 s. Die Ein-Minuten-Last lag bei 4,22 bis 5,21.
+- Die beiden Riedholzer Beispiele und das St. Galler COPC-Beispiel
+  mit vier Workern ausgeführt. Die Profile und die LAS-Dateien sind
+  zusammen mit den JSON-Metadaten unter `build/results/` verfügbar.
+
+[Realdatenabnahme und Laufzeiten](experiments.md#querschnitte-aus-originalpunkten)

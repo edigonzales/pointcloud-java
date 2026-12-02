@@ -285,7 +285,10 @@ Unterstütze eine lineare Pipeline mit **einem Reader, null oder mehr Filtern un
 Für die unterstützten Stages entsprechen die JSON-Optionen und ihre fachliche
 Wirkung dem dokumentierten PDAL-Referenzstand. Der GeoTIFF-Writer trägt in
 PointCloud Java den Typ `writers.raster`. Für den PDAL-Referenzlauf wird
-dieser Typ auf `writers.gdal` gesetzt. Die [Pipeline-Dokumentation](docs/architecture.md#pipelines)
+dieser Typ auf `writers.gdal` gesetzt. Für `filters.cross_section` verwendet
+die PDAL-Referenz ein gleichwertiges `filters.crop`-Rechteck.
+`writers.profile` exportiert die Punktmessungen mit berechneter Station und
+Querabstand. Die [Pipeline-Dokumentation](docs/architecture.md#pipelines)
 definiert die unterstützte JSON-Eingabe und die Ausgabemetadaten.
 
 Unbekannte Stage-Typen, unbekannte Optionen und Syntax ausserhalb der Teilmenge **vor dem Start der eigentlichen Verarbeitung** zurückweisen. Fehlermeldung mit Stage-Position, Typ und problematischer Option. Nichts stillschweigend ignorieren.
@@ -299,6 +302,7 @@ Relative Dateipfade werden wie beim Referenzlauf relativ zum Arbeitsverzeichnis 
 | `readers.las` | `filename`; lokale `.las` und `.laz` im geprüften Formatumfang. Dateisignatur/Header prüfen, nicht nur die Endung |
 | `readers.copc` | `filename` als lokaler COPC-Pfad oder HTTP(S)-URL, optional `bounds` als inklusive 2D- oder 3D-Box im Eingabe-CRS. Liest die gewählten Chunks bei voller Punktdichte und liefert exakt passende Originalrecords in physischer Dateireihenfolge. |
 | `filters.crop` | Genau eine achsenparallele 2D- oder 3D-Box in PDAL-`bounds`-Syntax; optional `outside` als Boolean. Inklusive Grenzen entsprechend Referenz; keine Polygone, Mehrfachboxen oder CRS-Transformation |
+| `filters.cross_section` | Gerichtete Strecke aus `start: [x,y]` und `end: [x,y]` mit positiver Gesamtbreite `width` in den XY-Einheiten der Eingabe. Der geschlossene Streifen mit geraden Stirnkanten wählt unveränderte Originalrecords. |
 | `filters.expression` | Genau ein Ausdruck als String in der unten definierten Teilgrammatik |
 | `filters.decimation` | Ganzzahliges `step >= 1`, `offset >= 0`, optional exklusives `limit`. Positionszählung über den gesamten dieser Stage zugeführten Strom, nicht je Batch |
 | `filters.voxelcenternearestneighbor` | Genau ein Originalpunkt pro belegtem XYZ-Voxel. Kantenlänge `cell` positiv und endlich, Standard 1,0. Gitterursprung und Punktwahl entsprechen der Regel von PDAL 2.10.2. Gewinner laufen in ursprünglicher Dateireihenfolge weiter. Höchstens eine Stage, eine Million belegte Voxel und 128 MiB aufbewahrte Punktdaten. |
@@ -306,6 +310,7 @@ Relative Dateipfade werden wie beim Referenzlauf relativ zum Arbeitsverzeichnis 
 | `filters.hag_dem` | Höhe über Grund aus einem lokalen, nach Norden ausgerichteten GeoTIFF im Eingabe-CRS. Ein Band mit bis zu vier Millionen Zellen. `HeightAboveGround` steht nach der Stage für Ausdrücke, Statistik, Raster und den optionalen LAS-Export zur Verfügung. |
 | `filters.hag_tin` | Höhe über Grund aus einem gemeinsamen Delaunay-TIN der eingehenden Bodenpunkte. `class` standardmässig 2, optionale `max_triangle_edge_length` und `nodata_hag`. Zwei Lesedurchläufe mit bis zu einer Million Bodenrecords. |
 | `writers.las` | `filename`, ausdrücklich `forward: "all"`, `compression: false` als Standard. `extra_dims: "all"` übernimmt die Originalrecords. Nach `filters.hag_dem` oder `filters.hag_tin` hängt `extra_dims: "HeightAboveGround=double"` oder `"HeightAboveGround=float64"` acht Bytes an jeden ausgewählten Originalrecord an. |
+| `writers.profile` | Lokale CSV über `filename` nach genau einem Querschnitt. Liefert Station, seitlichen Offset, Originalkoordinaten und Punktattribute in Dateireihenfolge. Nach einer HAG-Stage folgt die Höhe über Grund. |
 | `writers.null` | Terminierung ohne Punktdatei; für Statistik- und Dekodiermessungen |
 | `writers.raster` | Lokales Float64-GeoTIFF für `Z`, `Intensity` oder nach `filters.hag_dem` für `HeightAboveGround`. Verlangt `binmode: true` und ein explizites Gitter. Wählbare Bänder `min,max,mean,count,stdev`, nichtnegatives `window_size`, endliches `nodata` und optionale Deflate-Kompression. `p50` und `p90` liefern exakte Zellperzentile für bis zu 4'000'000 eingerasterte Werte. Mit HAG und `count` ergänzt `height_thresholds` bis zu acht Anteile direkt beobachteter Echos strikt über einer Schwelle. |
 | `writers.dtm` | Lokales Float64-GeoTIFF aus einem XY-Delaunay-Netz über den ausgewählten LAS-Punkten. Explizites Gitter im projizierten Eingabe-CRS, höchstens eine Million ausgewählte Stützpunkte vor Deduplizierung, lineare Z-Interpolation und optionales XY-Kantenlimit. Mit `fill_nodata: "nearest"` ergänzt der nächste ausgewählte Punkt alle unbelegten Zellen. Die vollständige Ausgabe setzt mindestens einen ausgewählten Punkt voraus. `support_filename` exportiert optional ein deckungsgleiches UInt8-GeoTIFF mit Codes für unbelegte, interpolierte und ergänzte Zellen. |

@@ -102,6 +102,7 @@ Punktformat geprüft.
 | `readers.las` | `filename` für eine lokale LAS-/LAZ-Datei. Als erste Stage ist der Dateiname auch direkt zulässig. |
 | `readers.copc` | `filename` als lokaler COPC-Pfad oder HTTP(S)-URL und optionale inklusive 2D- oder 3D-`bounds` im Eingabe-CRS. [COPC-Ausschnitte](#lokale-copc-ausschnitte) |
 | `filters.crop` | Genau eine Geometrieoption. `bounds` als `([xmin,xmax],[ymin,ymax])` mit optionalem dritten Z-Intervall oder `polygon` als einzelnes 2D-WKT-Polygon. Grenzen sind inklusiv. `outside: true` invertiert die Auswahl. |
+| `filters.cross_section` | `start` und `end` als XY-Paare, `width` als Gesamtbreite. Wählt Originalpunkte in einem geraden, geschlossenen Streifen. [Querschnitte](#querschnitte-aus-originalpunkten) |
 | `filters.expression` | `expression` enthält Dimensionsvergleiche mit endlichen Dezimalliteralen. Unterstützt sind `== != < <= > >=`, `!`, `&&`, `\|\|` und Klammern. Negation bindet vor UND, UND vor ODER. |
 | `filters.decimation` | Ganzzahlige `step` (Standard 1), `offset` (Standard 0) und exklusives `limit` (optional). Zählung ab 0 über die Eingabe dieser Stage. |
 | `filters.voxelcenternearestneighbor` | Positive, endliche XYZ-Kantenlänge `cell` (Standard 1,0) in den Koordinateneinheiten der Eingabe. [Voxel-Ausdünnung](#voxel-ausdünnung) |
@@ -109,6 +110,7 @@ Punktformat geprüft.
 | `filters.hag_tin` | Gemeinsames TIN aus Bodenpunkten im selben Punktstrom. Erzeugt `HeightAboveGround` am Punkt-XY. [Optionen und Stützung](#höhe-über-grund-aus-bodenpunkten) |
 | `filters.stats` | `dimensions` als kommaseparierte Liste der verfügbaren Dimensionen. Optional `count: "Classification"`. |
 | `writers.las` | `filename` endet auf `.las`, `forward: "all"`, `compression: false` (Standard). `extra_dims: "all"` reicht die Originalrecords durch. Für den Export von `HeightAboveGround` siehe [LAS-Export](#las-export-der-höhe-über-grund). |
+| `writers.profile` | `filename` endet auf `.csv`. Genau eine vorgängige Querschnitts-Stage liefert die Profilachse. [CSV-Spalten](#querschnitte-aus-originalpunkten) |
 | `writers.null` | Keine Optionen. Konsumiert den gefilterten Strom. |
 | `writers.raster` | Float64-GeoTIFF. `filename` mit `.tif` oder `.tiff`, `binmode: true`, `resolution`, `origin_x`, `origin_y`, `width` und `height`. Optionen für Bandwahl, Dimension, Füllfenster, NoData und Kompression stehen unter [Rasterausgabe](#rasterausgabe). |
 | `writers.dtm` | Float64-GeoTIFF aus einem Delaunay-Netz. `filename` mit `.tif` oder `.tiff`, `resolution`, `origin_x`, `origin_y`, `width` und `height`. Weitere Optionen unter [TIN-Terrainmodell](#tin-terrainmodell). |
@@ -217,6 +219,40 @@ gestarteten GETs, Wiederholungen und empfangenen Antwortbytes getrennt
 nach Metadaten und Punktdaten. Fehler beim Lesen von Punktdaten oder
 beim Übernehmen von LAS-Metadaten beenden den Lauf vor Veröffentlichung
 von Ergebnis und JSON-Metadaten.
+
+### Querschnitte aus Originalpunkten
+
+`filters.cross_section` erwartet zwei verschiedene endliche XY-Paare
+und eine positive endliche Gesamtbreite. Alle Angaben verwenden die
+kartesischen XY-Einheiten der Quelle. Der Streifen reicht seitlich je eine
+halbe Breite von der gerichteten Achse weg. Die Seiten und die senkrechten
+Stirnkanten gehören zur Auswahl. Die Geometrie wird mit Double-Präzision
+geprüft. Achse und Breite müssen in der Rechnung darstellbar sein.
+
+Für eine LAS-Arbeitskopie schreibt `writers.las` mit `forward: "all"` und
+`extra_dims: "all"` die ausgewählten Originalrecords in Dateireihenfolge.
+Für die Profilauswertung schreibt `writers.profile` in einem separaten Lauf
+eine UTF-8-CSV mit einer Zeile je ausgewähltem Record, in derselben Reihenfolge.
+Die Spalten lauten
+`station,offset,x,y,z,classification,intensity,return_number,number_of_returns`.
+`station` ist die Distanz vom Start entlang der Achse. `offset` ist links
+der Achse positiv. `x,y,z` sind die skalierten Originalkoordinaten und
+`classification` ist der kodierte LAS-Klassenwert. Die CSV interpoliert
+keine Höhen und verwendet einen Dezimalpunkt.
+
+Ist eine HAG-Stage vorhanden, folgt die Spalte `height_above_ground`.
+Ein expliziter HAG-Ersatzwert wird als jeweiliger Zahlenwert ausgegeben.
+Ein fehlender Wert ergibt ein leeres Feld, sofern die vorgängige Stage
+den Punkt weitergibt. Bei leerer Punktwahl bleibt die Kopfzeile.
+`pointsWritten` zählt die Datenzeilen. CSV und JSON-Metadaten nutzen
+die transaktionale Veröffentlichung nach geprüftem Dateiende.
+
+PDAL 2.10.2 bildet die Auswahl mit einem gleichwertigen
+`filters.crop`-Rechteck ab. In COPC-Pipelines kann `readers.copc.bounds`
+den Abruf auf das umschliessende Rechteck begrenzen. Die
+[St. Galler Pipeline](../examples/cross-section-stgallen.json) zeigt
+die konservative Reader-Box und den anschliessenden genauen Schnitt.
+[PDAL-Crop](https://pdal.io/en/stable/stages/filters.crop.html)
 
 ### Voxel-Ausdünnung
 

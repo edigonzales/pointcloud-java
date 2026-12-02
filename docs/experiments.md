@@ -2970,3 +2970,71 @@ war die Spitzen-RSS von PDAL niedriger.
 `--benchmark-csv <csv>` aktiviert die 60 Zeitläufe. Laufprotokoll und
 Einzelmessungen liegen in `.cache/hag-tin/benchmark.log` und
 `.cache/hag-tin/benchmark.csv`.
+
+## Querschnitte aus Originalpunkten
+
+Zwei schräge Schnitte mit je 4 m Gesamtbreite prüfen die Selektion.
+Eine Ganzzahlreferenz auf den LAS-Zentimeterwerten prüft die
+geschlossenen Grenzen. PDAL 2.10.2 verwendet ein Rechteck mit
+`filters.crop`. Riedholz selektiert Klassen 2–5 mit `Withheld == 0`.
+Der Schnitt läuft von der Wiese über den Bereich der Uferhecke in den Wald.
+[Riedholzer Prüfflächen](#wiese-uferhecke-und-wald) ·
+[Realdatenquellen](provenance.md#realdaten)
+
+| Schnitt | Achse in LV95 | Punkte im umschliessenden Rechteck | Ausgaberecords | Max. CSV-Abweichung Station / Offset in m |
+| --- | --- | ---: | ---: | ---: |
+| Riedholz 2019 | (2’610’250, 1’232’695) → (2’610’260, 1’232’565) | 44’481 | 12’261 | 1,52 × 10⁻¹⁰ / 2,89 × 10⁻¹⁰ |
+| St. Gallen 2024 | (2’745’430, 1’254’440) → (2’745’570, 1’254’550) | 515’978 | 26’942 | 3,06 × 10⁻¹⁰ / 2,39 × 10⁻¹⁰ |
+
+Die LAS-Rohrecords stimmen mit der Referenz samt Quantisierung,
+Häufigkeiten und CRS überein. Java erhält die Dateireihenfolge und
+übertragbare VLRs. Die CSV enthält je Record die originalen XYZ-Werte,
+Klasse, Intensität und Echoattribute. Im Riedholzer Profil sind alle
+Höhen über Grund aus dem vorbereiteten amtlichen DTM endlich.
+
+Java-LAS, CSV und die jeweiligen JSON-Metadaten sind mit einem und
+vier Workern bytegleich. In St. Gallen stimmen die Java-Ausgaben
+lokal und über HTTPS bytegenau überein. Auch der PDAL-COPC-Reader
+liefert über beide Wege dieselbe Rohrecord-Multimenge. Die Reader-Box
+grenzt die Kandidaten auf 79 Chunks mit 2’678’260 Punkten ein. Über HTTPS
+liest Java 19’242’577 komprimierte Punktbytes in 40 GETs ohne
+Wiederholungsversuch, plus 16 Header- und Metadaten-GETs für LAS
+beziehungsweise 12 für CSV.
+
+### Laufzeiten
+
+Die vollständigen Läufe erzeugen unkomprimierte LAS und JSON-Metadaten.
+Die Kontrollläufe lesen dieselbe vorbereitete Rechteck-LAS mit 44’481
+Records und berechnen X-Statistik mit `writers.null`. Der Java-Polygonlauf
+verwendet dieselbe Geometrie wie PDAL. Die Messungen verwenden frische
+Prozesse, warme Dateicaches, Temurin 25.0.3+9 unter `-Xmx512m` und PDAL
+2.10.2 auf demselben M1 mit 16 GiB RAM.
+
+Je Variante liefen fünf rotierende Runden. Wandzeit und Prozess-CPU
+sind Mediane. Die Wandzeitspanne zeigt Minimum und Maximum, Spitzen-RSS
+den höchsten Wert der fünf Läufe.
+
+| Eingabe | Ausgabe | Engine | Reader | Wandzeit in s (Spanne) | CPU in s | Spitzen-RSS in MiB | Ein-Minuten-Last |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Riedholz LAZ | LAS | Java | 1 | 2,451 (2,399–2,491) | 2,900 | 108,8 | 4,22–5,21 |
+| Riedholz LAZ | LAS | PDAL | 1 | 2,266 (2,241–2,472) | 3,750 | 67,2 | 4,22–5,21 |
+| Riedholz LAZ | LAS | Java | 4 | 0,833 (0,822–0,876) | 3,800 | 130,9 | 4,36–4,95 |
+| Riedholz LAZ | LAS | PDAL | 4 | 1,622 (1,616–1,643) | 3,800 | 99,3 | 4,22–4,95 |
+| St. Gallen COPC | LAS | Java | 1 | 1,364 (1,332–1,750) | 2,290 | 139,0 | 4,82–4,93 |
+| St. Gallen COPC | LAS | PDAL | 1 | 1,063 (1,011–1,130) | 1,140 | 106,8 | 4,62–4,93 |
+| St. Gallen COPC | LAS | Java | 4 | 0,767 (0,709–1,179) | 3,000 | 197,6 | 4,62–4,93 |
+| St. Gallen COPC | LAS | PDAL | 4 | 0,365 (0,340–0,378) | 1,300 | 169,7 | 4,62–4,91 |
+| Riedholz Rechteck-LAS | Null | Java | 1 | 0,145 (0,142–0,152) | 0,250 | 64,9 | 4,62 |
+| Riedholz Rechteck-LAS | Null | Java mit Polygon | 1 | 0,163 (0,160–0,168) | 0,350 | 81,2 | 4,62 |
+| Riedholz Rechteck-LAS | Null | PDAL | 1 | 0,070 (0,070–0,071) | 0,060 | 38,5 | 4,62 |
+
+Mit vier Workern ist Java bei Riedholz um Faktor 1,95 schneller.
+Bei St. Gallen ist PDAL um Faktor 2,10 schneller. Auf vorbereiteter LAS
+spart der neue Streifenfilter gegenüber dem Java-Polygonpfad 18 ms im
+Median. Diese kurzen Läufe enthalten Prozessstart und Punktstatistik.
+
+`python3 tools/check-cross-sections.py <pdal> --https` wiederholt die
+Realdatenabnahme. `--benchmark-csv <csv>` aktiviert die 55 lokalen
+Zeitläufe. Laufprotokoll und Einzelmessungen stehen in
+`.cache/cross-sections/acceptance.log` und
+`.cache/cross-sections/benchmark.csv`.
