@@ -3042,3 +3042,33 @@ Korrektheitsprüfung. `--benchmark-csv <csv>` aktiviert die 60 Zeitläufe.
 Laufprotokoll und Einzelmessungen liegen in
 `.cache/radius-outlier/acceptance.log` und
 `.cache/radius-outlier/benchmark.csv`.
+
+### Wiederholungsmessung vom 2. Dezember 2026
+
+Alle 60 Läufe mit derselben Konfiguration auf demselben M1 wiederholt.
+Die gemessene Ein-Minuten-Systemlast lag bei 2,29 bis 4,45. Für die
+vorbereitete Wald-LAS lag sie bei 3,62 bis 4,45 gegenüber 10,55 bis 19,75
+im ersten Durchlauf. Die Realdatenabnahme bestätigte alle Markierungen
+und den Nahtvergleich erneut.
+
+| Ausschnitt | Quelle | Reader | Engine | Erster Median in s | Neuer Median in s (Spanne) | CPU in s | Spitzen-RSS in MiB | Ein-Minuten-Last |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| Riedholz | LAZ | 1 | Java | 4,806 | 4,771 (4,738–5,137) | 5,260 | 195,3 | 2,57–4,19 |
+| Riedholz | LAZ | 1 | PDAL | 12,576 | 12,789 (12,620–12,969) | 13,470 | 521,0 | 2,36–4,19 |
+| Riedholz | LAZ | 4 | Java | 1,611 | 1,565 (1,517–1,646) | 6,520 | 214,0 | 2,73–3,94 |
+| Riedholz | LAZ | 4 | PDAL | 11,311 | 11,419 (11,280–13,117) | 13,620 | 557,1 | 2,36–4,12 |
+| Riedholz | Halo-LAS | 1 | Java | 0,528 | 0,525 (0,498–0,588) | 0,700 | 154,3 | 2,52–3,14 |
+| Riedholz | Halo-LAS | 1 | PDAL | 10,181 | 10,172 (10,136–10,722) | 10,120 | 181,9 | 2,29–3,14 |
+| Wald | LAZ | 1 | Java | 10,537 | 10,624 (10,458–11,350) | 11,000 | 298,0 | 2,29–4,08 |
+| Wald | LAZ | 1 | PDAL | 25,604 | 25,955 (25,481–26,309) | 27,220 | 667,1 | 2,59–4,08 |
+| Wald | LAZ | 4 | Java | 3,277 | 3,260 (3,231–3,310) | 12,940 | 317,8 | 2,88–3,41 |
+| Wald | LAZ | 4 | PDAL | 22,502 | 22,617 (22,396–22,846) | 27,570 | 869,7 | 2,61–3,65 |
+| Wald | Halo-LAS | 1 | Java | 0,871 | 0,903 (0,870–0,952) | 1,080 | 204,2 | 3,65–4,45 |
+| Wald | Halo-LAS | 1 | PDAL | 20,622 | 19,972 (19,895–20,366) | 19,920 | 253,6 | 3,62–4,45 |
+
+Alle Wandzeitmediane liegen innerhalb von 4 % der ersten Messung. Bei
+Wald-LAZ mit vier Workern ging die Spanne bei Java von 0,468 auf 0,079 s
+und bei PDAL von 3,420 auf 0,450 s zurück. Das Verhältnis der Mediane
+für vier LAZ-Worker beträgt 7,3 in Riedholz und 6,9 im Wald.
+Die Einzelmessungen einschliesslich der Java-Phasen und das Laufprotokoll
+liegen in `.cache/radius-outlier/recheck-2026-12-02/`.

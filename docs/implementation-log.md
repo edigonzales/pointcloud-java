@@ -2294,3 +2294,9 @@ Typ-1-Extra-Byte an und übernimmt die Originalrecordbytes.
   und während der Wald-LAS-Messung stieg die Ein-Minuten-Systemlast bis
   19,75. Der [Messbericht](experiments.md#xyz-radius-und-ausreissermarkierung)
   dokumentiert Streuung, CPU, Spitzen-RSS und Java-Phasen.
+- Am 2. Dezember 2026 sind Standardbuild, CLI-Distribution, alle 345
+  Tests und beide PDAL-Realdatenabnahmen erneut bestanden. Die
+  [60 Wiederholungsläufe](experiments.md#wiederholungsmessung-vom-2-dezember-2026)
+  hatten eine Ein-Minuten-Systemlast von 2,29 bis 4,45. Alle Wandzeitmediane
+  liegen innerhalb von 4 % der ersten Messung. Die Spanne bei Wald-LAZ
+  mit vier Workern sank bei Java auf 0,079 s und bei PDAL auf 0,450 s.
