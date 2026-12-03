@@ -55,6 +55,10 @@ class CopcHttpTest {
             {"type":"filters.hag_tin","class":0},
             {"type":"filters.stats","dimensions":"HeightAboveGround"},
             """;
+    private static final String OUTLIER = STATS + """
+            {"type":"filters.radius_outlier","radius":1.5},
+            {"type":"filters.stats","dimensions":"Outlier"},
+            """;
     private static final Span HEADER = new Span(0, 589);
     // Physical chunk order in the multipage fixture. The left window skips the middle chunk.
     private static final Span LEFT_CHILD = new Span(1713, 4814);
@@ -265,9 +269,14 @@ class CopcHttpTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"voxel,true", "voxel,false", "hag-tin,true", "hag-tin,false"})
+    @CsvSource({"voxel,true", "voxel,false", "hag-tin,true", "hag-tin,false", "outlier,true", "outlier,false"})
     void multiPassStageUsesOneVersionAcrossBothScans(String stage, boolean changed) throws Exception {
-        String filters = stage.equals("hag-tin") ? HAG_TIN : VOXEL;
+        String filters = switch (stage) {
+            case "voxel" -> VOXEL;
+            case "hag-tin" -> HAG_TIN;
+            case "outlier" -> OUTLIER;
+            default -> throw new AssertionError(stage);
+        };
         var attempts = new AtomicInteger();
         try (var server = new RangeServer(Files.readAllBytes(FIXTURE), (origin, exchange, request) -> {
             if (request.span().equals(LEFT_CHILD) && attempts.incrementAndGet() == 2 && changed) {

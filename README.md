@@ -82,6 +82,14 @@ enthält die Gewinner in Dateireihenfolge.
 "$cli" pipeline examples/voxel-riedholz-ground.json --laz-workers 4 --metadata build/results/voxel-riedholz-ground.json
 ```
 
+[Ausreissermarkierung in Riedholz](examples/radius-outlier-riedholz.json)
+prüft die XYZ-Nachbarschaft mit einem Stützrand. Das Ergebnis enthält
+das Flag `Outlier` als LAS Extra Byte und erhält die Originalklassifikation.
+
+```sh
+"$cli" pipeline examples/radius-outlier-riedholz.json --laz-workers 4 --metadata build/results/riedholz-outlier.json
+```
+
 [Polygon-Ground-Grid](examples/polygon-ground-grid.json) rastert die
 Bodenpunkte im L-Perimeter in ein 200 × 200-Zellen-GeoTIFF mit 1 m Zellbreite.
 Die vier Bänder enthalten minimale, maximale und mittlere Höhe sowie

@@ -24,7 +24,8 @@ public final class LasWriter implements AutoCloseable {
     private final Path target;
     private final boolean overwrite;
     private final LasExtraBytes extraBytes;
-    private final ByteBuffer heightBytes;
+    private final ByteBuffer extraValue;
+    private final boolean appendOutlier;
     private final Path temporary;
     private final FileChannel channel;
     private final BufferedOutputStream output;
@@ -41,6 +42,11 @@ public final class LasWriter implements AutoCloseable {
 
     LasWriter(Path sourcePath, PositionalSource source, LasHeader header, BooleanSupplier sourceFinished,
               Path target, boolean overwrite, boolean appendHeightAboveGround) throws IOException {
+        this(sourcePath, source, header, sourceFinished, target, overwrite, appendHeightAboveGround, false);
+    }
+
+    LasWriter(Path sourcePath, PositionalSource source, LasHeader header, BooleanSupplier sourceFinished,
+              Path target, boolean overwrite, boolean appendHeightAboveGround, boolean appendOutlier) throws IOException {
         this.sourcePath = sourcePath;
         this.source = source;
         this.sourceFinished = sourceFinished;
@@ -51,8 +57,17 @@ public final class LasWriter implements AutoCloseable {
             throw new IOException("LAS output filename must end in .las");
         }
         checkTarget();
-        extraBytes = appendHeightAboveGround ? LasExtraBytes.appendHeightAboveGround(header, source) : null;
-        heightBytes = extraBytes == null ? null : ByteBuffer.allocate(Double.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        this.appendOutlier = appendOutlier;
+        if (appendOutlier) {
+            extraBytes = LasExtraBytes.appendScalar(header, source, "Outlier", 1);
+            extraValue = ByteBuffer.allocate(1);
+        } else if (appendHeightAboveGround) {
+            extraBytes = LasExtraBytes.appendScalar(header, source, "HeightAboveGround", 10);
+            extraValue = ByteBuffer.allocate(Double.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        } else {
+            extraBytes = null;
+            extraValue = null;
+        }
         Files.createDirectories(this.target.getParent());
         temporary = Files.createTempFile(this.target.getParent(), ".pointcloud-", ".las.part");
         FileChannel opened = null;
@@ -61,8 +76,8 @@ public final class LasWriter implements AutoCloseable {
             channel = opened;
             outputHeader = header.copyHeader();
             outputHeader.put(104, (byte) header.pointFormat());
-            if (heightBytes != null) {
-                outputHeader.putChar(105, (char) (header.recordLength() + Double.BYTES));
+            if (extraValue != null) {
+                outputHeader.putChar(105, (char) (header.recordLength() + extraValue.capacity()));
             }
             channel.position(outputHeader.capacity());
             long vlrs = copyMetadata(false);
@@ -95,15 +110,22 @@ public final class LasWriter implements AutoCloseable {
             throw new IOException("Writer requires an open output and a batch from its source");
         }
         int start = batch.start(point);
-        if (heightBytes != null) {
-            if (batch.heightAboveGround == null || !Double.isFinite(batch.heightAboveGround[point])) {
-                throw new IOException("LAS Extra Bytes export requires a finite HeightAboveGround value");
+        if (extraValue != null) {
+            if (appendOutlier) {
+                if (batch.outlier == null || (batch.outlier[point] != 0 && batch.outlier[point] != 1)) {
+                    throw new IOException("LAS Extra Bytes export requires an Outlier flag of 0 or 1");
+                }
+                extraValue.put(0, batch.outlier[point]);
+            } else {
+                if (batch.heightAboveGround == null || !Double.isFinite(batch.heightAboveGround[point])) {
+                    throw new IOException("LAS Extra Bytes export requires a finite HeightAboveGround value");
+                }
+                extraValue.putDouble(0, batch.heightAboveGround[point]);
             }
-            heightBytes.putDouble(0, batch.heightAboveGround[point]);
         }
         output.write(batch.records.array(), start, header.recordLength());
-        if (heightBytes != null) {
-            output.write(heightBytes.array());
+        if (extraValue != null) {
+            output.write(extraValue.array());
         }
         int returnNumber = batch.returnNumber(point);
         if (returnNumber != 0) {

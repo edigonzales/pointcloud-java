@@ -2287,3 +2287,55 @@ LAS-Writer übernimmt die vollständigen selektierten Records.
   zusammen mit den JSON-Metadaten unter `build/results/` verfügbar.
 
 [Realdatenabnahme und Laufzeiten](experiments.md#querschnitte-aus-originalpunkten)
+
+## XYZ-Radius und Ausreissermarkierung
+
+1. Dezember 2026. Basis `d4daff2`. `filters.radius_outlier` sammelt
+Roh-XYZ und prüft bis zu 27 räumliche Zellen je Abfrage. Sobald die
+Mindestzahl erreicht ist, endet die Suche. Das Bitset speichert die
+Markierung für den zweiten Lesedurchlauf. Nachgelagerte Filter sehen
+`Outlier` als `0` oder `1`. Der LAS-Writer hängt auf Wunsch ein
+Typ-1-Extra-Byte an und übernimmt die Originalrecordbytes.
+
+- `./gradlew clean check` und `./gradlew installDist` bestanden mit
+  Temurin 25.0.3+9 und Gradle 9.9.1. Alle 345 Produkttests bestanden
+  in 5,304 s summierter Suitezeit. Die neue Prüfung deckt eine direkte
+  XYZ-Referenzsuche, Radius- und Zellgrenzen, doppelte XYZ, LAS 1.2 und
+  1.4, beide Reihenfolgen mit `filters.hag_dem` und die beiden Durchläufe
+  über HTTP-COPC ab. Die synthetische DEM-Fixture erhielt für die
+  End-to-End-Prüfung einen LV95-GeoKey.
+- Die Speicherprobe markierte unter `-Xmx512m` den erwarteten isolierten
+  Punkt unter vier Millionen Records. Der nächste Record war ein
+  Duplikat und wurde beim Sammeln ohne LAS- oder JSON-Teilausgabe
+  abgewiesen. Das Protokoll steht in `.cache/radius-outlier/memory.log`.
+- Die unabhängige PDAL-2.10.2-Produktsuite verglich 496’586 vollständige
+  Rohrecords bytegenau. Der SIGTERM-Test endete mit Exit 143 und
+  bereinigter Ausgabe. Das Riedholzer Beispiel schrieb 1’242’568
+  Originalrecords mit zusätzlichem Flag und markierte 4’844 davon.
+- Die Realdatenabnahme verglich 1’242’568 Riedholzer und 2’328’709
+  Waldrecords mit PDAL. Die Markierungen stimmen in beiden Kernen
+  vollständig überein. Java-LAS und -JSON sind mit einem und vier
+  Workern bytegleich. Die geteilte Riedholz-Berechnung reproduziert
+  die Markierungen des gesamten Kerns. Der PDAL-Leser erkennt das
+  zusätzliche Feld in der LAS-1.2-Ausgabe als UInt8.
+- Alle 60 Zeitläufe auf dem M1 abgeschlossen. Die mediane Wandzeit bei
+  vier LAZ-Workern betrug 1,611 s für Java und 11,311 s für PDAL in
+  Riedholz sowie 3,277 s und 22,502 s im Wald. Auf vorbereiteter LAS
+  betrugen die Mediane mit einem Reader 0,528 s und 10,181 s in
+  Riedholz sowie 0,871 s und 20,622 s im Wald. Beim letzten Wald-LAZ-Paar
+  und während der Wald-LAS-Messung stieg die Ein-Minuten-Systemlast bis
+  19,75. Der [Messbericht](experiments.md#xyz-radius-und-ausreissermarkierung)
+  dokumentiert Streuung, CPU, Spitzen-RSS und Java-Phasen.
+- Am 2. Dezember 2026 sind Standardbuild, CLI-Distribution, alle 345
+  Tests und beide PDAL-Realdatenabnahmen erneut bestanden. Die
+  [60 Wiederholungsläufe](experiments.md#wiederholungsmessung-vom-2-dezember-2026)
+  hatten eine Ein-Minuten-Systemlast von 2,29 bis 4,45. Alle Wandzeitmediane
+  liegen innerhalb von 4 % der ersten Messung. Die Spanne bei Wald-LAZ
+  mit vier Workern sank bei Java auf 0,079 s und bei PDAL auf 0,450 s.
+
+Beim Merge mit den Querschnitten am 3. Dezember 2026 bestanden alle
+364 Tests, die CLI-Distribution und die unabhängige PDAL-Produktsuite.
+Die Realdatenabnahmen für Ausreissermarkierung und Querschnitte
+einschliesslich St. Gallen über HTTPS bestanden erneut. Eine gemeinsame
+Riedholz-Pipeline mit Ausreisserauswahl, Querschnitt und HAG lieferte
+12’205 geprüfte Originalpunkte in LAS und Profil-CSV.

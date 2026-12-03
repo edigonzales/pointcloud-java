@@ -2,7 +2,7 @@ package pointcloud;
 
 enum Dimension {
     X, Y, Z, Intensity, Classification, Synthetic, KeyPoint, Withheld, Overlap,
-    ReturnNumber, NumberOfReturns, GpsTime, Red, Green, Blue, Infrared, HeightAboveGround;
+    ReturnNumber, NumberOfReturns, GpsTime, Red, Green, Blue, Infrared, HeightAboveGround, Outlier;
 
     boolean available(int format) {
         return switch (this) {
@@ -44,6 +44,7 @@ enum Dimension {
                 yield batch.records.getChar(start + rgb + (ordinal() - Red.ordinal()) * 2);
             }
             case HeightAboveGround -> batch.heightAboveGround[point];
+            case Outlier -> batch.outlier[point];
         };
     }
 
