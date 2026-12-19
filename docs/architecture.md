@@ -407,8 +407,7 @@ XY-Koordinaten der Eingabe. Ein ungeklärtes horizontales CRS ist ein Stagefehle
 `pointsSelected` zählt alle Punkte nach dem letzten Filter.
 `pointsBinned` zählt die davon ins Gitter gefallenen Punkte.
 `pointsWritten` bleibt bei einer Rasterausgabe 0. Die CLI veröffentlicht
-das GeoTIFF nach verifiziertem Dateiende. Für DEM-Abfragen enthält die
-JVM-Distribution noch GeoTools und die [Lizenzhinweise](../licenses/geotools/NOTICE.md).
+das GeoTIFF nach verifiziertem Dateiende.
 
 Das [Solothurner Kronenhöhenmodell](../examples/chm-solothurn-forest.json)
 rastert ausgewählte Vegetationspunkte ab 5 m Höhe über Grund.
@@ -527,16 +526,21 @@ haben. Der Höhenbezug und die Z-Einheit müssen ebenfalls übereinstimmen.
 Deklarierte Konflikte meldet die Stage als Fehler. Wenn Quellen den
 Höhenbezug offenlassen, stellt der Aufrufer dessen Übereinstimmung sicher.
 
-Beim Öffnen prüft CRS Java die LAS-Definition. GeoTools vergleicht das
-über den ermittelten EPSG-Code geladene System mit dem DEM. Bei LV95
-(EPSG:2056) dürfen nur die Breite und Länge des Projektionszentrums um bis zu acht
-Double-Rundungseinheiten (ULP) abweichen. So funktioniert das gerundete
-PDAL-WKT auch mit dem amtlichen Solothurner DTM. Achsen, Einheiten,
-Basis-CRS, Datum und die übrigen Projektionsparameter müssen
-übereinstimmen. Deklarierte EPSG-Kennungen von Basis-CRS und Datum sowie
-explizite `TOWGS84`-Parameter müssen zur kanonischen Definition passen.
-Die vertikale CRS-Prüfung folgt separat. Die ungeänderten Punkt-XY gehen
-direkt in die Rasterabfrage ein.
+CRS Java vergleicht die LAS-Definition mit den GeoKeys des DEM. Beide
+horizontalen Systeme müssen im Katalog übereinstimmen. Das gerundete
+LV95-WKT von PDAL wird unterstützt. Sind beide Höhenbezüge deklariert,
+müssen sie ebenfalls übereinstimmen. Ein ungeklärtes vertikales CRS,
+ein isoliertes Höhendatum oder eine explizit andere Einheit als Meter
+führt zu einem Fehler. Ohne Angabe erfolgt keine Einheitenumrechnung.
+
+Raster Java liest das gewählte Band einmal und schliesst die Datei vor
+der Verarbeitung der Punkte. Der Filter prüft NoData und nicht endliche
+Werte im Rohband. Für gültige Zellen gilt `Höhe = Rohwert × Scale + Offset`
+mit den Bandvorgaben 1 und 0. Fehlen beide Bandattribute bei einem
+einbandigen DEM mit vertikalem CRS, gilt die GeoTIFF-Z-Abbildung.
+Das Paar (0, 0) bedeutet hier keine Abbildung. Bei (0, 10) haben alle
+gültigen Zellen die Höhe 10. Ein Überlauf ist ein Fehler. Die Abfrage
+verwendet die unveränderten Punkt-XY im ursprünglichen Gitter.
 
 - `zero_ground` hat Standardwert `true` und setzt Bodenpunkte vor der
   Rasterabfrage auf 0. `class` bestimmt die Bodenklasse, Standardwert 2.

@@ -2404,3 +2404,43 @@ Nach der Korrektur und Wiederholung der Prüfungen blieben der zweite
 unabhängige Review und das Vereinfachungsreview
 ohne offene Befunde. Die LAS-Einheit bleibt separat erhalten, da sie
 auch ohne vertikalen EPSG-Code vorliegen kann.
+
+## R6.5 – Lokale DEM-Abfrage ohne GeoTools
+
+Ab acfc4d6 beziehen HAG und die Reader-Tests die lokalen Maven-Artefakte
+von Raster Java und CRS Java. Die WKT-Regressionen bleiben als Texte,
+unabhängige GDAL-GeoTIFFs ergänzen sie. Der Filter prüft Band, Einheiten,
+Gitter, CRS und Zellzahl vor dem Lesen. Das Float64-Array wird direkt
+weiterverwendet. Eine Datei bleibt während des Punktlaufs nicht geöffnet.
+
+`./gradlew clean check installDist distZip` bestand mit 387 Tests.
+`./gradlew --offline -PsogeoMirrorUsername= -PsogeoMirrorPassword= check
+installDist distZip` bestand mit lokalem Cache. Die Abhängigkeitsberichte
+für `runtimeClasspath` einschliesslich `-Pexperiments`, ZIP und `jdeps`
+zeigen keine GeoTools- oder HSQLDB-Laufzeit. Die Distribution umfasst neun
+JARs. JTS und Tinfour bleiben für Geometrie und Triangulation.
+
+`python3 tools/check-real-data.py "$PDAL"` verglich 496’586 Records ohne
+Differenz. SIGTERM hinterliess keine Teilausgabe. `check-hag-dem.py` mit
+`--lv95-wkt` und der Fixture von R6.2 ergab maximal 0 m HAG-Differenz.
+`check-raster-percentile-memory.py` bestand unter `-Xmx512m` mit 4 Millionen
+Punkten in einer und in einer Million Zellen sowie dem Überlaufversuch.
+Der GDAL-Bandvergleich aus R6.4 bestand erneut.
+
+Beim erneuten Range-Versuch lieferte das amtliche DTM HTTP 403. Für den
+unabhängigen Funktionstest erzeugte PDAL je 502 × 502 Zellen aus den
+echten LAZ-Bodenpunkten (Klasse 2, Minimum, Binmode, Fenster 4, danach
+GDAL FillNodata). Mit diesen expliziten `--dem-dir`-Eingaben bestätigte
+`check-hag-dem.py` für Stadt und Wald 3’536’011 bzw. 10’315’264
+vollständige Records ohne Abweichung sowie bytegleiche Java-Ergebnisse
+mit einem und vier Workern. Der Abgleich mit den amtlichen Ausschnitten
+bleibt in R6.6 gesondert ausgewiesen.
+
+Das unabhängige Review zeigte eine fehlende Z-Abbildung bei einbandigen
+GDAL-Höhenmodellen. Die Regressionstests für Scale 0,5 und 0 bei Offset
+10 scheiterten zunächst. Mit der Korrektur ergab Rohwert 400 die Höhen
+210 bzw. 10, Roh-NoData blieb ungültig. Build, HAG und GDAL wurden
+wiederholt. Der zweite unabhängige Review bestätigte für LN02 und LHN95
+je 489,985 m HAG bei LAS-Z 699,985 m. Keine offenen Befunde nach dem
+Vereinfachungsreview. Gitter und CRS-Vergleich kommen direkt aus den
+Bibliotheken, die frühere parallele Geometrie- und WKT-Logik entfällt.

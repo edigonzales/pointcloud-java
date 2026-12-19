@@ -29,6 +29,12 @@ keine nativen LiDAR-Bibliotheken, Spezialhardware oder Realdaten.
 Für Koordinatensysteme und Raster verwendet PointCloud Java
 [CRS Java](https://github.com/edigonzales/crs-java) und
 [Raster Java](https://github.com/edigonzales/raster-java) in Version 0.1.0-SNAPSHOT.
+Der eingebaute Katalog kennt horizontal EPSG:2056, 21781, 4326, 3857 und
+25832 sowie vertikal 5728 und 5729. Für Rasterausgabe und DEM-Abfragen
+muss die horizontale Definition bekannt sein. LAS-Kopien behalten auch
+unbekannte Projektionsdaten. Die [Pipeline-Dokumentation](docs/architecture.md#rasterausgabe)
+beschreibt Höhenbezug und Bandeinheiten.
+
 Für die lokalen Integrationstests vor der SOGEO-Publikation setze
 `ORG_GRADLE_PROJECT_sogeoSnapshotsUrl` auf ein separates Maven-Verzeichnis.
 Publiziere zuerst CRS Java, dann Raster Java aus dem jeweiligen Projekt mit

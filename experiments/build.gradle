@@ -2,11 +2,6 @@ plugins {
     id 'application'
 }
 
-repositories {
-    mavenCentral()
-    maven { url = uri('https://repo.osgeo.org/repository/release/') }
-}
-
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(25)

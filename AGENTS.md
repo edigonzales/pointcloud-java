@@ -38,8 +38,10 @@ liegen ausserhalb des Produktumfangs.
   [Etappenprotokoll](docs/implementation-log.md) fest.
 
 Für die Rasterintegration nach P11 gelten R6.2 bis R6.6 der Raster-Roadmap.
-Verwende CRS Java für die Definitionen und Raster Java für GeoTIFF-Ausgaben. Bewahre unbekannte Projektionsdaten
-bei LAS-Kopien. Prüfe jede Etappe mit einem unabhängigen Agenten im eigenen
+Verwende CRS Java für die Definitionen und Raster Java für GeoTIFF-Ausgaben
+und lokale DEMs. Bewahre unbekannte Projektionsdaten bei LAS-Kopien.
+Halte den Produktpfad frei von GeoTools und einer EPSG-Datenbank.
+Prüfe jede Etappe mit einem unabhängigen Agenten im eigenen
 Kontext und anschliessendem Vereinfachungsreview am gleichen Stand.
 Wiederhole nach Korrekturen die betroffenen Prüfungen und beide Reviews.
 

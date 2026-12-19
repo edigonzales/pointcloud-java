@@ -22,8 +22,6 @@ dependencies {
     implementation 'com.google.code.gson:gson:2.13.2'
     implementation 'org.locationtech.jts:jts-core:1.20.0'
     implementation 'org.tinfour:TinfourCore:2.1.9'
-    implementation 'org.geotools:gt-geotiff:35.1'
-    runtimeOnly 'org.geotools:gt-epsg-hsql:35.1'
     testImplementation 'org.junit.jupiter:junit-jupiter:6.0.3'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.0.3'
 }

@@ -1,18 +1,11 @@
 package pointcloud;
 
-import it.geosolutions.imageioimpl.plugins.tiff.TIFFImageWriterSpi;
-import org.geotools.coverage.grid.io.imageio.geotiff.GeoTiffIIOMetadataEncoder;
-import org.geotools.gce.geotiff.GeoTiffWriter;
-import org.geotools.referencing.CRS;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import javax.imageio.IIOImage;
-import javax.imageio.ImageTypeSpecifier;
-import javax.imageio.stream.FileImageOutputStream;
-import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -61,6 +54,55 @@ class HagDemTest {
             """;
 
     @TempDir Path temp;
+
+    @ParameterizedTest
+    @CsvSource({"scaled.tif,210,211", "constant.tif,10,10"})
+    void respectsTheSingleBandVerticalGeoTiffMapping(String file, double first, double third) throws Exception {
+        try (var source = Pipeline.openSequential(legacyPoints(), 2)) {
+            var dem = HagDem.load(Path.of("src/test/resources/crs", file), 1, source.header(), source.data());
+            assertEquals(first, dem.elevation(X, Y + 2));
+            assertTrue(Double.isNaN(dem.elevation(X + 1, Y + 2)));
+            assertEquals(third, dem.elevation(X, Y + 1));
+        }
+    }
+
+    @Test
+    void checksRawNoDataBeforeScalingOnlyTheSelectedBand() throws Exception {
+        var raster = Files.copy(Path.of("src/test/resources/crs/bands.tif"), temp.resolve("scaled.tif"));
+        HagDem dem;
+        try (var source = Pipeline.openSequential(legacyPoints(), 2)) {
+            dem = HagDem.load(raster, 2, source.header(), source.data());
+        }
+        Files.delete(raster);
+        assertEquals(0, dem.elevation(X, Y + 2)); // Valid raw 4 scales to the raw NoData sentinel.
+        assertEquals(1, dem.elevation(X + 1, Y + 2));
+        assertTrue(Double.isNaN(dem.elevation(X, Y + 1)));
+        assertEquals(3, dem.elevation(X + 1, Y + 1));
+        assertTrue(Double.isNaN(dem.elevation(X + 2, Y + 1)));
+        assertTrue(Double.isNaN(dem.elevation(X + 1, Y)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 3})
+    void rejectsFeetAndScaleOverflowBeforePublication(int band) throws Exception {
+        Path raster = Path.of("src/test/resources/crs/bands.tif");
+        Path target = temp.resolve("invalid.las");
+        var input = legacyPoints();
+        var error = assertThrows(IOException.class, () -> pipeline(input, hag(raster, ",\"band\":" + band),
+                las(target)).run(2, false));
+        assertTrue(error.getMessage().contains(band == 1 ? "unit ft" : "Nonfinite scaled DEM"), error::getMessage);
+        assertFalse(Files.exists(target));
+        assertNoPartFiles();
+    }
+
+    @Test
+    void rejectsOversizedTerrainBeforeReadingSamples() throws Exception {
+        try (var source = Pipeline.openSequential(legacyPoints(), 2)) {
+            var error = assertThrows(IOException.class, () -> HagDem.load(
+                    Path.of("src/test/resources/crs/oversize.tif"), 1, source.header(), source.data()));
+            assertTrue(error.getMessage().contains("4000000 cells"), error::getMessage);
+        }
+    }
 
     @Test
     void usesTheContainingPixelThenFiltersWithoutChangingLasRecords() throws Exception {
@@ -202,7 +244,7 @@ class HagDemTest {
             }
             case "extra-bytes-evlr" -> {
                 var las = fixtureWithCoordinates(7, coordinates());
-                byte[] wkt = projectionWkt(CRS.decode("EPSG:2056", true).toWKT());
+                byte[] wkt = projectionWkt(Files.readString(Path.of("src/test/resources/crs/2056.wkt")));
                 input = addEvlr(las, "LASF_Projection", 2112, wkt);
                 input = appendOpaqueTail(input, 1);
                 input = addEvlr(LasIoTest.bytes(input), "LASF_Spec", 4, descriptor(1, "Other"));
@@ -424,13 +466,13 @@ class HagDemTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void rejectsDifferentDeclaredVerticalReferences(boolean pdalWkt) throws Exception {
-        String horizontal = pdalWkt ? PDAL_LV95 : CRS.decode("EPSG:2056", true).toWKT();
-        String vertical = CRS.decode("EPSG:5728", true).toWKT();
+        String horizontal = pdalWkt ? PDAL_LV95 : Files.readString(Path.of("src/test/resources/crs/2056.wkt"));
+        String vertical = Files.readString(Path.of("src/test/resources/crs/5728.wkt"));
         Path input = points("""
                 COMPD_CS["LV95 and LN02",%s,%s]
                 """.formatted(horizontal, vertical), coordinates());
-        Path compatible = verticalDem(5728);
-        Path incompatible = verticalDem(5729);
+        Path compatible = Path.of("src/test/resources/crs/5728.tif");
+        Path incompatible = Path.of("src/test/resources/crs/5729.tif");
         var result = pipeline(input, hag(compatible, ""), STATISTICS, SINK).run(2, false);
         assertStats(result.statistics().getFirst().dimensions().getFirst(), "HeightAboveGround", 5, -2, 9, 1.8);
 
@@ -511,7 +553,7 @@ class HagDemTest {
     }
 
     private Path points(int epsg, int[][] coordinates) throws Exception {
-        return points(CRS.decode("EPSG:" + epsg, true).toWKT(), coordinates);
+        return points(Files.readString(Path.of("src/test/resources/crs/" + epsg + ".wkt")), coordinates);
     }
 
     private Path points(String crsWkt, int[][] coordinates) throws IOException {
@@ -662,30 +704,6 @@ class HagDemTest {
             var names = bands.length == 1 ? List.of(elevation) : List.of(elevation, writer.valueBand("other", Dimension.Z));
             writer.prepare(X, Y, 1, 2, 2, bands, names, true, nodata, true);
             writer.finish();
-        }
-        return output;
-    }
-
-    private Path verticalDem(int verticalCrs) throws IOException {
-        Path output = temp.resolve("dem-" + verticalCrs + ".tif");
-        var image = new BufferedImage(2, 2, BufferedImage.TYPE_USHORT_GRAY);
-        image.getRaster().setSamples(0, 0, 2, 2, 0, new int[]{701, 710, 702, 703});
-        var encoder = new GeoTiffIIOMetadataEncoder();
-        encoder.addGeoShortParam(1024, 1); // Projected.
-        encoder.addGeoShortParam(1025, 1); // PixelIsArea.
-        encoder.addGeoShortParam(3072, 2056);
-        encoder.addGeoShortParam(4096, verticalCrs);
-        encoder.setModelPixelScale(1, 1);
-        encoder.setModelTiePoint(0, 0, X, Y + 2);
-        var writer = new TIFFImageWriterSpi().createWriterInstance();
-        try (var stream = new FileImageOutputStream(output.toFile())) {
-            writer.setOutput(stream);
-            var params = writer.getDefaultWriteParam();
-            var metadata = GeoTiffWriter.createGeoTiffIIOMetadata(
-                    writer, ImageTypeSpecifier.createFromRenderedImage(image), encoder, params);
-            writer.write(null, new IIOImage(image, null, metadata), params);
-        } finally {
-            writer.dispose();
         }
         return output;
     }

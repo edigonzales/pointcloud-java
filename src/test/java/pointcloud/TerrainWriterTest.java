@@ -1,19 +1,13 @@
 package pointcloud;
 
 import ch.so.agi.raster.RasterReader;
-
-import java.util.List;
-
-import org.geotools.api.metadata.spatial.PixelOrientation;
-import org.geotools.gce.geotiff.GeoTiffReader;
-import org.geotools.referencing.CRS;
+import ch.so.agi.raster.SampleType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.awt.image.DataBuffer;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.StringReader;
@@ -23,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -398,11 +393,9 @@ class TerrainWriterTest {
         Arrays.fill(expected, 700);
         assertArrayEquals(expected, samples(target));
         assertArrayEquals(new int[]{2, 2, 2, 2, 2, 2, 2, 2, 2}, supportSamples(support));
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            assertFalse(reader.getMetadata().hasNoData());
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertFalse(metadata.noData().isPresent());
         }
     }
 
@@ -516,16 +509,12 @@ class TerrainWriterTest {
     }
 
     private static double[] samples(Path target, int epsg) throws Exception {
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            var coverage = reader.read();
-            var raster = coverage.getRenderedImage().getData();
-            assertEquals(epsg, CRS.lookupEpsgCode(coverage.getCoordinateReferenceSystem2D(), true));
-            assertEquals(DataBuffer.TYPE_DOUBLE, raster.getDataBuffer().getDataType());
-            assertEquals(1, raster.getNumBands());
-            return raster.getSamples(0, 0, 3, 3, 0, (double[]) null);
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertEquals(epsg, metadata.horizontalEpsg().orElseThrow());
+            assertEquals(SampleType.Float64, metadata.sampleType());
+            assertEquals(1, metadata.bandCount());
+            return reader.readBand(0, 0, 0, 3, 3).doubles();
         }
     }
 
@@ -534,32 +523,23 @@ class TerrainWriterTest {
     }
 
     private static int[] supportSamples(Path target) throws Exception {
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            var metadata = reader.getMetadata();
-            assertFalse(metadata.hasNoData());
-            assertEquals("1", metadata.getGeoKey(1025)); // PixelIsArea
-            var descriptions = metadata.getAsciiTIFFTag("42112");
-            assertNotNull(descriptions);
-            assertTrue(descriptions.contains("sample=\"0\" role=\"description\">support</Item>"), descriptions);
-            var coverage = reader.read();
-            try {
-                assertEquals(2056, CRS.lookupEpsgCode(coverage.getCoordinateReferenceSystem2D(), true));
-                var gridToCrs = coverage.getGridGeometry().getGridToCRS2D(PixelOrientation.UPPER_LEFT);
-                double[] corners = new double[4];
-                gridToCrs.transform(new double[]{0, 0, 3, 3}, 0, corners, 0, 2);
-                assertArrayEquals(new double[]{2606740, 1229153, 2606743, 1229150}, corners);
-                var raster = coverage.getRenderedImage().getData();
-                assertEquals(3, raster.getWidth());
-                assertEquals(3, raster.getHeight());
-                assertEquals(1, raster.getNumBands());
-                assertEquals(DataBuffer.TYPE_BYTE, raster.getTransferType());
-                return raster.getSamples(0, 0, 3, 3, 0, (int[]) null);
-            } finally {
-                coverage.dispose(true);
-            }
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertFalse(metadata.noData().isPresent());
+            assertEquals(1, metadata.geoKeys().shortValue(1025).orElseThrow()); // PixelIsArea
+            assertEquals("support", metadata.bands().getFirst().description().orElseThrow());
+            assertEquals(2056, metadata.horizontalEpsg().orElseThrow());
+            var ref = metadata.geoReference().orElseThrow();
+            double[] corners = {ref.west(), ref.north(), ref.east(), ref.south()};
+            assertArrayEquals(new double[]{2606740, 1229153, 2606743, 1229150}, corners);
+            assertEquals(3, metadata.width());
+            assertEquals(3, metadata.height());
+            assertEquals(1, metadata.bandCount());
+            assertEquals(SampleType.UInt8, metadata.sampleType());
+            var samples = reader.readBand(0, 0, 0, 3, 3);
+            int[] values = new int[samples.size()];
+            for (int i = 0; i < values.length; i++) values[i] = (int) samples.value(i);
+            return values;
         }
     }
 

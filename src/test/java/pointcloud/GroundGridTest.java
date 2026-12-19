@@ -1,17 +1,13 @@
 package pointcloud;
 
 import ch.so.agi.raster.RasterReader;
-
-import org.geotools.api.metadata.spatial.PixelOrientation;
-import org.geotools.gce.geotiff.GeoTiffReader;
-import org.geotools.referencing.CRS;
+import ch.so.agi.raster.SampleType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.awt.image.DataBuffer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -69,7 +65,7 @@ class GroundGridTest {
         String wkt = """
                 COMPD_CS["test",%s,VERT_CS["unknown",VERT_DATUM["unknown",2005],
                 UNIT["US survey foot",0.3048006096012192],AXIS["height",UP]]]
-                """.formatted(CRS.decode("EPSG:2056", true).toWKT());
+                """.formatted(Files.readString(Path.of("src/test/resources/crs/2056.wkt")));
         Path input = addProjectionRecord(las, 2112, wkt.getBytes(StandardCharsets.UTF_8), true);
         Path target = temp.resolve("statistics.tif");
         String config = config(input, target, "", 2, 2, ",\"output_type\":\"stdev\"");
@@ -115,27 +111,22 @@ class GroundGridTest {
         assertEquals(3, result.pointsBinned());
         assertEquals(0, result.pointsWritten());
 
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            assertEquals("2056", reader.getMetadata().getGeoKey(3072));
-            assertEquals("1", reader.getMetadata().getGeoKey(1025)); // PixelIsArea
-            assertEquals(-9999, reader.getMetadata().getNoData());
-            var coverage = reader.read();
-            var gridToCrs = coverage.getGridGeometry().getGridToCRS2D(PixelOrientation.UPPER_LEFT);
-            double[] corners = new double[4];
-            gridToCrs.transform(new double[]{0, 0, 2, 2}, 0, corners, 0, 2);
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertEquals(2056, metadata.geoKeys().shortValue(3072).orElseThrow());
+            assertEquals(1, metadata.geoKeys().shortValue(1025).orElseThrow()); // PixelIsArea
+            assertEquals(-9999, metadata.noData().orElseThrow());
+            var ref = metadata.geoReference().orElseThrow();
+            double[] corners = {ref.west(), ref.north(), ref.east(), ref.south()};
             assertArrayEquals(new double[]{ORIGIN_X, ORIGIN_Y + 2, ORIGIN_X + 2, ORIGIN_Y}, corners);
-            var raster = coverage.getRenderedImage().getData();
-            assertEquals(2, raster.getWidth());
-            assertEquals(2, raster.getHeight());
-            assertEquals(4, raster.getNumBands());
-            assertEquals(DataBuffer.TYPE_DOUBLE, raster.getTransferType());
-            assertArrayEquals(EMPTY_CELL, raster.getPixel(0, 0, (double[]) null));
-            assertArrayEquals(new double[]{710, 710, 710, 1}, raster.getPixel(1, 0, (double[]) null));
-            assertArrayEquals(new double[]{701, 705, 703, 2}, raster.getPixel(0, 1, (double[]) null));
-            assertArrayEquals(EMPTY_CELL, raster.getPixel(1, 1, (double[]) null));
-        } finally {
-            reader.dispose();
+            assertEquals(2, metadata.width());
+            assertEquals(2, metadata.height());
+            assertEquals(4, metadata.bandCount());
+            assertEquals(SampleType.Float64, metadata.sampleType());
+            assertArrayEquals(EMPTY_CELL, reader.readBands(0, 0, 1, 1).doubles());
+            assertArrayEquals(new double[]{710, 710, 710, 1}, reader.readBands(1, 0, 1, 1).doubles());
+            assertArrayEquals(new double[]{701, 705, 703, 2}, reader.readBands(0, 1, 1, 1).doubles());
+            assertArrayEquals(EMPTY_CELL, reader.readBands(1, 1, 1, 1).doubles());
         }
     }
 
@@ -151,16 +142,12 @@ class GroundGridTest {
         assertEquals(0, result.pointsSelected());
         assertEquals(0, result.pointsBinned());
 
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            var raster = reader.read().getRenderedImage().getData();
+        try (var reader = RasterReader.open(target)) {
             for (int y = 0; y < 2; y++) {
                 for (int x = 0; x < 2; x++) {
-                    assertArrayEquals(EMPTY_CELL, raster.getPixel(x, y, (double[]) null));
+                    assertArrayEquals(EMPTY_CELL, reader.readBands(x, y, 1, 1).doubles());
                 }
             }
-        } finally {
-            reader.dispose();
         }
     }
 
@@ -181,24 +168,16 @@ class GroundGridTest {
         assertEquals(3, result.pointsBinned());
         assertEquals(0, result.pointsWritten());
 
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            assertEquals("2056", reader.getMetadata().getGeoKey(3072));
-            assertEquals(-9999, reader.getMetadata().getNoData());
-            var coverage = reader.read();
-            try {
-                var raster = coverage.getRenderedImage().getData();
-                assertEquals(DataBuffer.TYPE_DOUBLE, raster.getTransferType());
-                assertEquals(2, raster.getNumBands());
-                assertArrayEquals(new double[]{-9999, 0}, raster.getPixel(0, 0, (double[]) null));
-                assertArrayEquals(new double[]{5, 1}, raster.getPixel(1, 0, (double[]) null));
-                assertArrayEquals(new double[]{11.875, 2}, raster.getPixel(0, 1, (double[]) null));
-                assertArrayEquals(new double[]{-9999, 0}, raster.getPixel(1, 1, (double[]) null));
-            } finally {
-                coverage.dispose(true);
-            }
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertEquals(2056, metadata.geoKeys().shortValue(3072).orElseThrow());
+            assertEquals(-9999, metadata.noData().orElseThrow());
+            assertEquals(SampleType.Float64, metadata.sampleType());
+            assertEquals(2, metadata.bandCount());
+            assertArrayEquals(new double[]{-9999, 0}, reader.readBands(0, 0, 1, 1).doubles());
+            assertArrayEquals(new double[]{5, 1}, reader.readBands(1, 0, 1, 1).doubles());
+            assertArrayEquals(new double[]{11.875, 2}, reader.readBands(0, 1, 1, 1).doubles());
+            assertArrayEquals(new double[]{-9999, 0}, reader.readBands(1, 1, 1, 1).doubles());
         }
     }
 
@@ -293,33 +272,20 @@ class GroundGridTest {
         assertEquals(5, result.pointsBinned());
         assertEquals(0, result.pointsWritten());
 
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            assertEquals(-9999, reader.getMetadata().getNoData());
-            var descriptions = reader.getMetadata().getAsciiTIFFTag("42112");
-            assertNotNull(descriptions);
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertEquals(-9999, metadata.noData().orElseThrow());
             var expectedNames = List.of("count", "fraction_above_-1", "fraction_above_0.5",
                     "fraction_above_2", "fraction_above_5");
-            for (int band = 0; band < expectedNames.size(); band++) {
-                assertTrue(descriptions.contains("sample=\"" + band + "\" role=\"description\">"
-                        + expectedNames.get(band) + "</Item>"), descriptions);
-            }
-            var coverage = reader.read();
-            try {
-                var raster = coverage.getRenderedImage().getData();
-                assertEquals(DataBuffer.TYPE_DOUBLE, raster.getTransferType());
-                assertEquals(5, raster.getNumBands());
-                assertArrayEquals(new double[]{0, -9999, -9999, -9999, -9999},
-                        raster.getPixel(0, 0, (double[]) null));
-                assertArrayEquals(new double[]{2, 1, 1, 1, .5}, raster.getPixel(1, 0, (double[]) null));
-                assertArrayEquals(new double[]{3, 2.0 / 3, 1.0 / 3, 0, 0}, raster.getPixel(0, 1, (double[]) null));
-                assertArrayEquals(new double[]{0, -9999, -9999, -9999, -9999},
-                        raster.getPixel(1, 1, (double[]) null));
-            } finally {
-                coverage.dispose(true);
-            }
-        } finally {
-            reader.dispose();
+            assertEquals(expectedNames, metadata.bands().stream().map(b -> b.description().orElseThrow()).toList());
+            assertEquals(SampleType.Float64, metadata.sampleType());
+            assertEquals(5, metadata.bandCount());
+            assertArrayEquals(new double[]{0, -9999, -9999, -9999, -9999},
+                    reader.readBands(0, 0, 1, 1).doubles());
+            assertArrayEquals(new double[]{2, 1, 1, 1, .5}, reader.readBands(1, 0, 1, 1).doubles());
+            assertArrayEquals(new double[]{3, 2.0 / 3, 1.0 / 3, 0, 0}, reader.readBands(0, 1, 1, 1).doubles());
+            assertArrayEquals(new double[]{0, -9999, -9999, -9999, -9999},
+                    reader.readBands(1, 1, 1, 1).doubles());
         }
     }
 
@@ -335,20 +301,12 @@ class GroundGridTest {
         String config = config(input, target, hag(dem), 2, 2, options);
         Pipeline.parse(new StringReader(config)).run(2, false);
 
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            assertEquals(-77.25, reader.getMetadata().getNoData());
-            var coverage = reader.read();
-            try {
-                var raster = coverage.getRenderedImage().getData();
-                assertArrayEquals(new double[]{6, 5, .8, .4, .2}, raster.getPixel(0, 1, (double[]) null));
-                assertArrayEquals(new double[]{6, 0, -77.25, -77.25, -77.25},
-                        raster.getPixel(1, 0, (double[]) null));
-            } finally {
-                coverage.dispose(true);
-            }
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertEquals(-77.25, metadata.noData().orElseThrow());
+            assertArrayEquals(new double[]{6, 5, .8, .4, .2}, reader.readBands(0, 1, 1, 1).doubles());
+            assertArrayEquals(new double[]{6, 0, -77.25, -77.25, -77.25},
+                    reader.readBands(1, 0, 1, 1).doubles());
         }
     }
 
@@ -440,17 +398,13 @@ class GroundGridTest {
                 {fromA, fromBoth, fromB, fromB, EMPTY_CELL},
                 {measuredA, fromA, EMPTY_CELL, EMPTY_CELL, EMPTY_CELL}
         };
-        var reader = new GeoTiffReader(filled.toFile());
-        try {
-            var raster = reader.read().getRenderedImage().getData();
+        try (var reader = RasterReader.open(filled)) {
             for (int row = 0; row < expected.length; row++) {
                 for (int column = 0; column < expected[row].length; column++) {
-                    assertArrayEquals(expected[row][column], raster.getPixel(column, row, (double[]) null),
+                    assertArrayEquals(expected[row][column], reader.readBands(column, row, 1, 1).doubles(),
                             "row " + row + ", column " + column);
                 }
             }
-        } finally {
-            reader.dispose();
         }
     }
 
@@ -464,14 +418,10 @@ class GroundGridTest {
         var result = Pipeline.parse(new StringReader(config)).run(2, false);
         assertEquals(3, result.pointsBinned());
 
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            var raster = reader.read().getRenderedImage().getData();
-            assertArrayEquals(new double[]{704, 2, 2}, raster.getPixel(0, 0, (double[]) null));
-            assertArrayEquals(new double[]{706, 0, 4.0 / 3}, raster.getPixel(1, 0, (double[]) null), 1e-12);
-            assertArrayEquals(new double[]{710, 1, 0}, raster.getPixel(3, 0, (double[]) null));
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            assertArrayEquals(new double[]{704, 2, 2}, reader.readBands(0, 0, 1, 1).doubles());
+            assertArrayEquals(new double[]{706, 0, 4.0 / 3}, reader.readBands(1, 0, 1, 1).doubles(), 1e-12);
+            assertArrayEquals(new double[]{710, 1, 0}, reader.readBands(3, 0, 1, 1).doubles());
         }
     }
 
@@ -481,12 +431,8 @@ class GroundGridTest {
         Path target = temp.resolve("single-donor.tif");
         String config = config(input, target, "", 50, 1, ",\"window_size\":49,\"output_type\":\"mean\"");
         assertEquals(1, Pipeline.parse(new StringReader(config)).run(2, false).pointsBinned());
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            var raster = reader.read().getRenderedImage().getData();
-            assertEquals(702, raster.getSampleDouble(49, 0, 0));
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            assertEquals(702, reader.readBand(0, 49, 0, 1, 1).value(0));
         }
     }
 
@@ -504,19 +450,16 @@ class GroundGridTest {
             Path output = temp.resolve(codec + ".tif");
             var config = config(input, output, "", 2, 2, bands + ",\"compression\":\"" + codec + "\"");
             Pipeline.parse(new StringReader(config)).run(2, false);
-            var reader = new GeoTiffReader(output.toFile());
-            try {
-                assertEquals(-77.25, reader.getMetadata().getNoData());
-                var raster = reader.read().getRenderedImage().getData();
-                assertEquals(DataBuffer.TYPE_DOUBLE, raster.getTransferType());
-                assertEquals(5, raster.getNumBands());
+            try (var reader = RasterReader.open(output)) {
+                var metadata = reader.metadata();
+                assertEquals(-77.25, metadata.noData().orElseThrow());
+                assertEquals(SampleType.Float64, metadata.sampleType());
+                assertEquals(5, metadata.bandCount());
                 assertArrayEquals(new double[]{32768, 65535, 49151.5, 2, 16383.5},
-                        raster.getPixel(0, 1, (double[]) null));
-                assertArrayEquals(new double[]{0, 0, 0, 1, 0}, raster.getPixel(1, 0, (double[]) null));
+                        reader.readBands(0, 1, 1, 1).doubles());
+                assertArrayEquals(new double[]{0, 0, 0, 1, 0}, reader.readBands(1, 0, 1, 1).doubles());
                 assertArrayEquals(new double[]{-77.25, -77.25, -77.25, 0, -77.25},
-                        raster.getPixel(0, 0, (double[]) null));
-            } finally {
-                reader.dispose();
+                        reader.readBands(0, 0, 1, 1).doubles());
             }
         }
     }
@@ -528,14 +471,11 @@ class GroundGridTest {
         String config = config(fixture(3), target, "", 2, 2,
                 ",\"output_type\":\"" + band + "\",\"window_size\":20,\"compression\":\"deflate\"");
         Pipeline.parse(new StringReader(config)).run(2, false);
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            var raster = reader.read().getRenderedImage().getData();
-            assertEquals(1, raster.getNumBands());
-            assertEquals(2, raster.getSampleDouble(0, 1, 0));
-            assertEquals(band.equals("count") ? 0 : 1, raster.getSampleDouble(0, 0, 0));
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertEquals(1, metadata.bandCount());
+            assertEquals(2, reader.readBand(0, 0, 1, 1, 1).value(0));
+            assertEquals(band.equals("count") ? 0 : 1, reader.readBand(0, 0, 0, 1, 1).value(0));
         }
     }
 
@@ -683,31 +623,18 @@ class GroundGridTest {
 
     private static void assertPercentileGrid(Path path, double nodata, List<String> bands, double[][] cells)
             throws IOException {
-        var reader = new GeoTiffReader(path.toFile());
-        try {
-            assertEquals(nodata, reader.getMetadata().getNoData());
-            String descriptions = reader.getMetadata().getAsciiTIFFTag("42112");
-            assertNotNull(descriptions);
-            for (int band = 0; band < bands.size(); band++) {
-                assertTrue(descriptions.contains("sample=\"" + band + "\" role=\"description\">"
-                        + bands.get(band) + "</Item>"), descriptions);
+        try (var reader = RasterReader.open(path)) {
+            var metadata = reader.metadata();
+            assertEquals(nodata, metadata.noData().orElseThrow());
+            assertEquals(bands, metadata.bands().stream().map(b -> b.description().orElseThrow()).toList());
+            assertEquals(2, metadata.width());
+            assertEquals(2, metadata.height());
+            assertEquals(SampleType.Float64, metadata.sampleType());
+            assertEquals(bands.size(), metadata.bandCount());
+            for (int cell = 0; cell < cells.length; cell++) {
+                assertArrayEquals(cells[cell], reader.readBands(cell % 2, cell / 2, 1, 1).doubles(), 1e-12,
+                        "raster cell " + cell);
             }
-            var coverage = reader.read();
-            try {
-                var raster = coverage.getRenderedImage().getData();
-                assertEquals(2, raster.getWidth());
-                assertEquals(2, raster.getHeight());
-                assertEquals(DataBuffer.TYPE_DOUBLE, raster.getTransferType());
-                assertEquals(bands.size(), raster.getNumBands());
-                for (int cell = 0; cell < cells.length; cell++) {
-                    assertArrayEquals(cells[cell], raster.getPixel(cell % 2, cell / 2, (double[]) null), 1e-12,
-                            "raster cell " + cell);
-                }
-            } finally {
-                coverage.dispose(true);
-            }
-        } finally {
-            reader.dispose();
         }
     }
 
@@ -769,7 +696,7 @@ class GroundGridTest {
             }
             return addProjectionRecord(las, 34735, keys.array(), false);
         }
-        var wkt = (CRS.decode("EPSG:2056", true).toWKT() + "\0").getBytes(StandardCharsets.UTF_8);
+        var wkt = (Files.readString(Path.of("src/test/resources/crs/2056.wkt")) + "\0").getBytes(StandardCharsets.UTF_8);
         return addProjectionRecord(las, 2112, wkt, true);
     }
 

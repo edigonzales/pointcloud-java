@@ -102,6 +102,20 @@ Raster Java verwendet `io.airlift:aircompressor:2.0.3` für ZSTD.
 [Notices](../licenses/aircompressor/NOTICE.md) stammen aus der
 Raster-Distribution 807d65b und liegen auch dem Pointcloud-ZIP bei.
 
+Die [CRS-Testdaten](../src/test/resources/crs/) enthalten die bisher
+zur Laufzeit mit GeoTools 35.1 und EPSG-HSQL erzeugten WKT1-Texte
+(`CRS.decode("EPSG:" + code, true).toWKT()`, Leerraum bereinigt).
+GDAL 3.13.3 erzeugte die unabhängigen UInt16-GeoTIFFs mit Deflate,
+EPSG:2056, 1 m Zellgrösse und Nordwestecke (2594100, 1227602).
+Die Höhenmodelle 5728 und 5729 enthalten 701, 710, 702 und 703 in
+Zeilenfolge und das jeweilige vertikale CRS. `bands.tif` enthält dreimal
+4, 6, 0, 10 mit Roh-NoData 0. Die Bänder prüfen Fuss, Meter mit Scale
+0,5 und Offset −2 sowie Überlauf mit Scale 10³⁰⁸. `oversize.tif`
+besteht aus 2001 × 2001 Einsen. `scaled.tif` und `constant.tif` enthalten
+400, 0, 402, 404 und Roh-NoData 0. GDAL schrieb die vor SetGeoTransform
+gesetzten Werte für Scale und Offset in die Z-Abbildung für LN02 (0,5
+und 10) bzw. LHN95 (0 und 10).
+
 ## Realdaten
 
 Die Solothurner Kacheln stammen vom Amt für Geoinformation des Kantons.
