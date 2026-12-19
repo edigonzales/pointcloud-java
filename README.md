@@ -26,6 +26,26 @@ Record length: 40
 Der Standardbuild verwendet den Gradle-Wrapper und Groovy DSL. Er benötigt
 keine nativen LiDAR-Bibliotheken, Spezialhardware oder Realdaten.
 
+Für Koordinatensysteme und Raster verwendet PointCloud Java
+[CRS Java](https://github.com/edigonzales/crs-java) und
+[Raster Java](https://github.com/edigonzales/raster-java) in Version 0.1.0-SNAPSHOT.
+Der eingebaute Katalog kennt horizontal EPSG:2056, 21781, 4326, 3857 und
+25832 sowie vertikal 5728 und 5729. Für Rasterausgabe und DEM-Abfragen
+muss die horizontale Definition bekannt sein. LAS-Kopien behalten auch
+unbekannte Projektionsdaten. Die [Pipeline-Dokumentation](docs/architecture.md#rasterausgabe)
+beschreibt Höhenbezug und Bandeinheiten.
+
+Für die lokalen Integrationstests vor der SOGEO-Publikation setze
+`ORG_GRADLE_PROJECT_sogeoSnapshotsUrl` auf ein separates Maven-Verzeichnis.
+Publiziere zuerst CRS Java, dann Raster Java aus dem jeweiligen Projekt mit
+`./gradlew publishToMavenLocal -Dmaven.repo.local="$ORG_GRADLE_PROJECT_sogeoSnapshotsUrl"`.
+Ohne diese Angabe bezieht Gradle die Bibliotheken aus dem
+[SOGEO-Snapshot-Repository](https://jars.sogeo.services/snapshots/).
+Für die übrigen Abhängigkeiten und Plugins nutzt Gradle mit den Properties
+`sogeoMirrorUsername` und `sogeoMirrorPassword` zuerst den SOGEO-Mirror.
+Die entsprechenden GitHub Secrets heissen `SOGEO_MAVEN_MIRROR_USERNAME`
+und `SOGEO_MAVEN_MIRROR_PASSWORD`. Pull Requests verwenden öffentliche Quellen.
+
 [`readers.copc`](docs/architecture.md#copc-ausschnitte-über-https) liest
 einen Ausschnitt aus den passenden LAZ-Chunks einer COPC-Datei.
 Das Beispiel schreibt einen 200 × 200 m grossen Ausschnitt der
@@ -248,6 +268,25 @@ verfügbar sein.
 python3 tools/check-ground-grid.py /pfad/zu/pdal
 python3 tools/check-ground-grid.py /pfad/zu/pdal --release
 python3 tools/check-dtm.py /pfad/zu/pdal
+```
+
+Für den HAG-Vergleich lassen sich die
+[swissALTI3D-COGs von 2019](docs/provenance.md#swissalti3d-2019) verwenden.
+Die Vergleichsskripte holen nur die benötigten Bereiche. GDAL erzeugt
+daraus lokale DEMs im Unterverzeichnis `swissalti3d-2019` von `--dem-dir`.
+Ohne `--swissalti3d` bleiben das Solothurner DTM und seine Sollwerte aktiv.
+Die Beispielpipelines behalten ihre bisherigen Pfade.
+
+```sh
+./gradlew downloadTestData
+./gradlew downloadTestData -Ptile=2019-urban
+./gradlew downloadTestData -Ptile=2019-riedholz
+pdal=$(command -v pdal)
+python3 tools/check-hag-dem.py "$pdal" --swissalti3d --dem-dir .cache
+python3 tools/check-hag-dem.py "$pdal" --swissalti3d --dem-dir .cache --las-extra-bytes
+python3 tools/check-hag-dem.py "$pdal" --swissalti3d --dem-dir .cache --lv95-wkt
+python3 tools/check-height-thresholds.py "$pdal" --swissalti3d --dem-dir .cache
+python3 tools/check-raster-percentiles.py "$pdal" --swissalti3d --dem-dir .cache
 ```
 
 Der Parallelvergleich auf macOS prüft Solothurn 2014 und Autzen mit

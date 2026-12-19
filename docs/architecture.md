@@ -89,6 +89,18 @@ Anzeige liest höchstens 65'535 Byte pro Projektionsrecord und kennzeichnet
 gekürzten Text. [ASPRS LAS 1.4 R16](https://github.com/ASPRSorg/LAS/releases/tag/1.4.R16) ·
 [OGC GeoTIFF 1.1](https://docs.ogc.org/is/19-008r4/19-008r4.html)
 
+Für Rasterausgabe und DEM-Abfragen liest PointCloud Java die
+`LASF_Projection`-Records aus VLRs und EVLRs mit maximal 65’535 Byte pro
+verwendetem Record. WKT (2112) hat Vorrang. Auch ein unbekanntes WKT wird
+nicht durch einen GeoKey-Code ersetzt. Ohne WKT werden Verzeichnis (34735),
+Double-Parameter (34736) und ASCII-Parameter (34737) gemeinsam geprüft.
+Doppelte Records, doppelte Schlüssel oder defekte Verweise führen zum Fehler.
+
+CRS Java kennt horizontal EPSG:2056, 21781, 4326, 3857 und 25832 sowie
+vertikal EPSG:5728 und 5729. Die Identifikation prüft neben IDs auch die
+unterstützten Definitionsparameter. Für `info` und den LAS-Export ohne
+Rasterverarbeitung bleibt die Auflösung optional.
+
 ## Pipelines
 
 Ein JSON-Array oder `{"pipeline":[...]}` beschreibt eine lineare Pipeline.
@@ -346,6 +358,17 @@ Standard sind `min,max,mean,count`. `stdev` gibt die
 Populationsstandardabweichung der Zellwerte an. Bei einem einzigen Punkt
 beträgt sie 0.
 
+Ein DTM oder ein Raster mit absoluten Z-Werten (`min`, `max`, `mean`,
+`p50`, `p90`) übernimmt den deklarierten vertikalen EPSG-Code der Quelle.
+Ein ungeklärtes vertikales CRS oder Datum verhindert auch die Ausgabe
+von Höhenstreuungen. HAG, Streuung,
+Anzahl, Anteile, Intensität und Stützmaske begründen für sich kein
+vertikales CRS. Die Bandeinheit ist `1` für Anzahl, Anteile und Stützmaske.
+Für Höhen und ihre Streuung steht `m` nur bei bekanntem Höhen-CRS oder
+explizitem Metereintrag (GeoKey 4099). Andere explizite Höheneinheiten
+werden nicht umgerechnet und führen bei Höhenausgaben zu einem Fehler.
+Ohne Angabe sowie bei Intensität bleibt die Bandeinheit offen.
+
 `p50` und `p90` geben exakte Zellperzentile für die gewählte Dimension aus.
 Die Bänder folgen auf die regulären Bänder in der Reihenfolge aus
 `output_type`. Bei `height_thresholds` folgen danach die Anteilsbänder.
@@ -377,16 +400,14 @@ in den gewählten Statistikbändern. Bei ausgewähltem `count` muss sie
 ungleich 0 sein. Eine Übereinstimmung mit einem gültigen Mess- oder Füllwert
 führt vor der Veröffentlichung zu einem Fehler.
 
-GeoTools liest das horizontale CRS aus
-LAS-WKT oder direkten EPSG-GeoKeys und schreibt ein GeoTIFF mit
-`PixelIsArea`. Die Ausgabe übernimmt die XY-Koordinaten der Eingabe.
-CRS-Angaben, die sich nicht auflösen lassen, ergeben einen Stagefehler.
+CRS Java identifiziert die horizontale Definition aus dem LAS-WKT oder
+den GeoKeys. Raster Java schreibt gekachelte GeoTIFFs mit `PixelIsArea` und die unveränderten
+XY-Koordinaten der Eingabe. Ein ungeklärtes horizontales CRS ist ein Stagefehler.
 
 `pointsSelected` zählt alle Punkte nach dem letzten Filter.
 `pointsBinned` zählt die davon ins Gitter gefallenen Punkte.
 `pointsWritten` bleibt bei einer Rasterausgabe 0. Die CLI veröffentlicht
-das GeoTIFF nach verifiziertem Dateiende. Zur JVM-Distribution gehören
-GeoTools und die [zugehörigen Lizenzhinweise](../licenses/geotools/NOTICE.md).
+das GeoTIFF nach verifiziertem Dateiende.
 
 Das [Solothurner Kronenhöhenmodell](../examples/chm-solothurn-forest.json)
 rastert ausgewählte Vegetationspunkte ab 5 m Höhe über Grund.
@@ -505,16 +526,21 @@ haben. Der Höhenbezug und die Z-Einheit müssen ebenfalls übereinstimmen.
 Deklarierte Konflikte meldet die Stage als Fehler. Wenn Quellen den
 Höhenbezug offenlassen, stellt der Aufrufer dessen Übereinstimmung sicher.
 
-Deklarieren LAS und DEM horizontal EPSG:2056, prüft die Stage beide
-Definitionen beim Öffnen gegen das kanonische LV95 aus GeoTools. Nur
-die Breite und Länge des Projektionszentrums dürfen um bis zu acht
-Double-Rundungseinheiten (ULP) abweichen. So funktioniert das gerundete
-PDAL-WKT auch mit dem amtlichen Solothurner DTM. Achsen, Einheiten,
-Basis-CRS, Datum und die übrigen Projektionsparameter müssen
-übereinstimmen. Deklarierte EPSG-Kennungen von Basis-CRS und Datum sowie
-explizite `TOWGS84`-Parameter müssen zur kanonischen Definition passen.
-Die vertikale CRS-Prüfung folgt separat. Die ungeänderten Punkt-XY gehen
-direkt in die Rasterabfrage ein.
+CRS Java vergleicht die LAS-Definition mit den GeoKeys des DEM. Beide
+horizontalen Systeme müssen im Katalog übereinstimmen. Das gerundete
+LV95-WKT von PDAL wird unterstützt. Sind beide Höhenbezüge deklariert,
+müssen sie ebenfalls übereinstimmen. Ein ungeklärtes vertikales CRS,
+ein isoliertes Höhendatum oder eine explizit andere Einheit als Meter
+führt zu einem Fehler. Ohne Angabe erfolgt keine Einheitenumrechnung.
+
+Raster Java liest das gewählte Band einmal und schliesst die Datei vor
+der Verarbeitung der Punkte. Der Filter prüft NoData und nicht endliche
+Werte im Rohband. Für gültige Zellen gilt `Höhe = Rohwert × Scale + Offset`
+mit den Bandvorgaben 1 und 0. Fehlen beide Bandattribute bei einem
+einbandigen DEM mit vertikalem CRS, gilt die GeoTIFF-Z-Abbildung.
+Das Paar (0, 0) bedeutet hier keine Abbildung. Bei (0, 10) haben alle
+gültigen Zellen die Höhe 10. Ein Überlauf ist ein Fehler. Die Abfrage
+verwendet die unveränderten Punkt-XY im ursprünglichen Gitter.
 
 - `zero_ground` hat Standardwert `true` und setzt Bodenpunkte vor der
   Rasterabfrage auf 0. `class` bestimmt die Bodenklasse, Standardwert 2.

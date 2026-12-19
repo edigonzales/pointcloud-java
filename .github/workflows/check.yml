@@ -15,4 +15,7 @@ jobs:
           java-version: '25'
           cache: gradle
       - run: ./gradlew clean check installDist distZip
+        env:
+          ORG_GRADLE_PROJECT_sogeoMirrorUsername: ${{ github.event_name != 'pull_request' && secrets.SOGEO_MAVEN_MIRROR_USERNAME || '' }}
+          ORG_GRADLE_PROJECT_sogeoMirrorPassword: ${{ github.event_name != 'pull_request' && secrets.SOGEO_MAVEN_MIRROR_PASSWORD || '' }}
       - run: build/install/pointcloud/bin/pointcloud --version

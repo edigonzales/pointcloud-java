@@ -1,14 +1,13 @@
 package pointcloud;
 
-import org.geotools.api.metadata.spatial.PixelOrientation;
-import org.geotools.gce.geotiff.GeoTiffReader;
-import org.geotools.referencing.CRS;
+import ch.so.agi.raster.RasterReader;
+import ch.so.agi.raster.SampleType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.awt.image.DataBuffer;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.StringReader;
@@ -18,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -26,6 +26,49 @@ class TerrainWriterTest {
     private static final double Z_SCALE = 0.000000001;
     private static final String FILL_NEAREST = ",\"fill_nodata\":\"nearest\"";
     @TempDir Path temp;
+
+    @ParameterizedTest
+    @ValueSource(ints = {5728, 5729})
+    void onlyElevationCarriesTheDeclaredVerticalCrs(int vertical) throws Exception {
+        int[] keys = {1, 1, 1, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, 4096, 0, 1, vertical};
+        var target = temp.resolve("elevation.tif");
+        var mask = temp.resolve("support.tif");
+        pipeline(fixture(TRIANGLE, keys, null), target, supportOption(mask)).run(2, false);
+        try (var dem = RasterReader.open(target); var support = RasterReader.open(mask)) {
+            assertEquals(vertical, dem.metadata().geoKeys().verticalEpsg().orElseThrow());
+            assertEquals("m", dem.metadata().bands().getFirst().unit().orElseThrow());
+            assertTrue(support.metadata().geoKeys().verticalEpsg().isEmpty());
+            assertEquals("1", support.metadata().bands().getFirst().unit().orElseThrow());
+        }
+    }
+
+    @Test
+    void preservesExplicitHeightUnitsWithoutInferringADatum() throws Exception {
+        int[] keys = {1, 1, 1, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, 4099, 0, 1, 9001};
+        var target = temp.resolve("metres.tif");
+        pipeline(fixture(TRIANGLE, keys, null), target, "").run(2, false);
+        try (var dem = RasterReader.open(target)) {
+            assertTrue(dem.metadata().geoKeys().verticalEpsg().isEmpty());
+            assertEquals("m", dem.metadata().bands().getFirst().unit().orElseThrow());
+        }
+        var unknown = temp.resolve("unknown.tif");
+        pipeline(fixture(TRIANGLE), unknown, "").run(2, false);
+        try (var dem = RasterReader.open(unknown)) {
+            assertTrue(dem.metadata().bands().getFirst().unit().isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"4096,5773", "4098,5127", "4099,9002"})
+    void refusesToDiscardUnresolvedHeightInformation(int key, int code) throws Exception {
+        int[] keys = {1, 1, 1, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, key, 0, 1, code};
+        var target = temp.resolve("unknown.tif");
+        var mask = temp.resolve("mask.tif");
+        var input = fixture(TRIANGLE, keys, null);
+        assertThrows(IOException.class, () -> pipeline(input, target, supportOption(mask)).run(2, false));
+        assertNoPartialOutput(target);
+        assertFalse(Files.exists(mask));
+    }
 
     @Test
     void samplesPlaneAndHullEdgeAtCellCentresWithDoublePrecision() throws Exception {
@@ -45,10 +88,9 @@ class TerrainWriterTest {
     }
 
     @Test
-    void preservesPixelBitsAndMetadataWithDirectLv95Keys() throws Exception {
+    void preservesPixelBitsAndMetadataAcrossGeoKeyRevisions() throws Exception {
         var fast = temp.resolve("direct-lv95.tif");
         var fallback = temp.resolve("fallback-lv95.tif");
-        // GeoTIFF 1.1 directories are handled by the existing fallback.
         var directKeys = new int[]{1, 1, 0, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, 3076, 0, 1, 9001};
         var fallbackKeys = directKeys.clone();
         fallbackKeys[2] = 1;
@@ -59,27 +101,47 @@ class TerrainWriterTest {
     }
 
     @Test
-    void preservesOutputWithCantonalGeoKeyReferencesAndTheirFallback() throws Exception {
+    void checksCantonalGeoKeyParametersAndTheirReferences() throws Exception {
         int[] keys = {1, 1, 0, 8, 1024, 0, 1, 1, 1025, 0, 1, 1, 1026, 34737, 15, 0,
                 2049, 34737, 8, 15, 2054, 0, 1, 9102, 2062, 34736, 3, 0, 3072, 0, 1, 2056,
                 3076, 0, 1, 9001};
         var citation = projectionRecord(34737, "CH1903+ / LV95|CH1903+|\0".getBytes(StandardCharsets.US_ASCII));
-        var parameters = projectionRecord(34736, new byte[3 * Double.BYTES]);
+        var parameters = projectionRecord(34736, ByteBuffer.allocate(3 * Double.BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN).putDouble(674.374).putDouble(15.056).putDouble(405.346).array());
         var valid = temp.resolve("cantonal-geokeys.tif");
         var missing = temp.resolve("missing-geokey-parameter-record.tif");
         var outOfRange = temp.resolve("invalid-geokey-parameter-range.tif");
-        var expected = pipeline(fixture(TRIANGLE, keys, null, parameters, citation), valid, "").run(2, false);
-        assertEquals(expected, pipeline(fixture(TRIANGLE, keys, null, citation), missing, "").run(2, false));
-        keys[27] = 1; // The datum shift can no longer read three doubles starting at index 1.
-        assertEquals(expected, pipeline(fixture(TRIANGLE, keys, null, parameters, citation), outOfRange, "")
-                .run(2, false));
-        assertEquals(-1, Files.mismatch(valid, missing));
-        assertEquals(-1, Files.mismatch(valid, outOfRange));
+        assertEquals(3, pipeline(fixture(TRIANGLE, keys, null, parameters, citation), valid, "")
+                .run(2, false).dtm().cellsCovered());
+        assertEquals(3, java.util.Arrays.stream(samples(valid)).filter(z -> z != -9999).count());
+        for (byte[][] invalid : new byte[][][]{{citation}, {parameters}, {parameters, citation, parameters},
+                {projectionRecord(34736, new byte[24]), citation}, {projectionRecord(34736, new byte[23]), citation}}) {
+            assertThrows(IOException.class, () -> pipeline(fixture(TRIANGLE, keys, null, invalid), missing, "")
+                    .run(2, false));
+            assertNoPartialOutput(missing);
+        }
+        keys[27] = 1;
+        assertThrows(IOException.class, () -> pipeline(fixture(TRIANGLE, keys, null, parameters, citation),
+                outOfRange, "").run(2, false));
+        assertNoPartialOutput(outOfRange);
     }
 
     @Test
     void wktStillTakesPriorityOverDirectKeys() throws Exception {
-        var wkt = CRS.decode("EPSG:4326", true).toWKT();
+        var wkt = """
+                GEOGCS["WGS 84",
+                    DATUM["WGS_1984",
+                        SPHEROID["WGS 84",6378137,298.257223563,
+                            AUTHORITY["EPSG","7030"]],
+                        AUTHORITY["EPSG","6326"]],
+                    PRIMEM["Greenwich",0,
+                        AUTHORITY["EPSG","8901"]],
+                    UNIT["degree",0.0174532925199433,
+                        AUTHORITY["EPSG","9122"]],
+                    AXIS["Latitude",NORTH],
+                    AXIS["Longitude",EAST],
+                    AUTHORITY["EPSG","4326"]]
+                """;
         var target = temp.resolve("wkt-first.tif");
         var source = fixture(TRIANGLE, new int[]{1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 2056}, wkt);
         var error = assertThrows(IOException.class, () -> pipeline(source, target, "").run(2, false));
@@ -88,12 +150,25 @@ class TerrainWriterTest {
     }
 
     @Test
-    void resolvesOtherProjectedCrsThroughGeoTools() throws Exception {
+    void resolvesOtherKnownProjectedCrs() throws Exception {
         var target = temp.resolve("other-projection.tif");
         var source = fixture(TRIANGLE,
-                new int[]{1, 1, 0, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, 3072, 0, 1, 32632}, null);
+                new int[]{1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 25832}, null);
         assertEquals(3, pipeline(source, target, "").run(2, false).dtm().cellsCovered());
-        assertEquals(3, java.util.Arrays.stream(samples(target, 32632)).filter(z -> z != -9999).count());
+        assertEquals(3, java.util.Arrays.stream(samples(target, 25832)).filter(z -> z != -9999).count());
+    }
+
+    @Test
+    void rejectsDuplicateUnknownAndShadowedKeys() throws Exception {
+        var target = temp.resolve("unresolved.tif");
+        int[] keys = {1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 2056};
+        int[] duplicate = {1, 1, 0, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, 3072, 0, 1, 25832};
+        for (var source : List.of(fixture(TRIANGLE, duplicate, null), fixture(TRIANGLE, keys, "INVALID[]"),
+                fixture(TRIANGLE, keys, null, projectionRecord(34735, new byte[8])),
+                fixture(TRIANGLE, new int[]{1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 32632}, null))) {
+            assertThrows(IOException.class, () -> pipeline(source, target, "").run(2, false));
+            assertNoPartialOutput(target);
+        }
     }
 
     @Test
@@ -318,11 +393,9 @@ class TerrainWriterTest {
         Arrays.fill(expected, 700);
         assertArrayEquals(expected, samples(target));
         assertArrayEquals(new int[]{2, 2, 2, 2, 2, 2, 2, 2, 2}, supportSamples(support));
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            assertFalse(reader.getMetadata().hasNoData());
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertFalse(metadata.noData().isPresent());
         }
     }
 
@@ -436,16 +509,12 @@ class TerrainWriterTest {
     }
 
     private static double[] samples(Path target, int epsg) throws Exception {
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            var coverage = reader.read();
-            var raster = coverage.getRenderedImage().getData();
-            assertEquals(epsg, CRS.lookupEpsgCode(coverage.getCoordinateReferenceSystem2D(), true));
-            assertEquals(DataBuffer.TYPE_DOUBLE, raster.getDataBuffer().getDataType());
-            assertEquals(1, raster.getNumBands());
-            return raster.getSamples(0, 0, 3, 3, 0, (double[]) null);
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertEquals(epsg, metadata.horizontalEpsg().orElseThrow());
+            assertEquals(SampleType.Float64, metadata.sampleType());
+            assertEquals(1, metadata.bandCount());
+            return reader.readBand(0, 0, 0, 3, 3).doubles();
         }
     }
 
@@ -454,32 +523,23 @@ class TerrainWriterTest {
     }
 
     private static int[] supportSamples(Path target) throws Exception {
-        var reader = new GeoTiffReader(target.toFile());
-        try {
-            var metadata = reader.getMetadata();
-            assertFalse(metadata.hasNoData());
-            assertEquals("1", metadata.getGeoKey(1025)); // PixelIsArea
-            var descriptions = metadata.getAsciiTIFFTag("42112");
-            assertNotNull(descriptions);
-            assertTrue(descriptions.contains("sample=\"0\" role=\"description\">support</Item>"), descriptions);
-            var coverage = reader.read();
-            try {
-                assertEquals(2056, CRS.lookupEpsgCode(coverage.getCoordinateReferenceSystem2D(), true));
-                var gridToCrs = coverage.getGridGeometry().getGridToCRS2D(PixelOrientation.UPPER_LEFT);
-                double[] corners = new double[4];
-                gridToCrs.transform(new double[]{0, 0, 3, 3}, 0, corners, 0, 2);
-                assertArrayEquals(new double[]{2606740, 1229153, 2606743, 1229150}, corners);
-                var raster = coverage.getRenderedImage().getData();
-                assertEquals(3, raster.getWidth());
-                assertEquals(3, raster.getHeight());
-                assertEquals(1, raster.getNumBands());
-                assertEquals(DataBuffer.TYPE_BYTE, raster.getTransferType());
-                return raster.getSamples(0, 0, 3, 3, 0, (int[]) null);
-            } finally {
-                coverage.dispose(true);
-            }
-        } finally {
-            reader.dispose();
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertFalse(metadata.noData().isPresent());
+            assertEquals(1, metadata.geoKeys().shortValue(1025).orElseThrow()); // PixelIsArea
+            assertEquals("support", metadata.bands().getFirst().description().orElseThrow());
+            assertEquals(2056, metadata.horizontalEpsg().orElseThrow());
+            var ref = metadata.geoReference().orElseThrow();
+            double[] corners = {ref.west(), ref.north(), ref.east(), ref.south()};
+            assertArrayEquals(new double[]{2606740, 1229153, 2606743, 1229150}, corners);
+            assertEquals(3, metadata.width());
+            assertEquals(3, metadata.height());
+            assertEquals(1, metadata.bandCount());
+            assertEquals(SampleType.UInt8, metadata.sampleType());
+            var samples = reader.readBand(0, 0, 0, 3, 3);
+            int[] values = new int[samples.size()];
+            for (int i = 0; i < values.length; i++) values[i] = (int) samples.value(i);
+            return values;
         }
     }
 

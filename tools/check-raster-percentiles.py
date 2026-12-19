@@ -203,7 +203,7 @@ def main():
     parser.add_argument("--cli", type=Path, default=Path("build/install/pointcloud/bin/pointcloud"))
     parser.add_argument("--gdal", type=Path, help="GDAL tool directory (default: alongside PDAL)")
     parser.add_argument("--data", type=Path, default=Path(".cache/test-data"))
-    parser.add_argument("--dem-dir", type=Path, default=Path(".cache/height-thresholds/dem"))
+    HAG["add_dem_options"](parser, ".cache/height-thresholds/dem")
     parser.add_argument("--work", type=Path, default=Path(".cache/raster-percentiles"))
     parser.add_argument("--benchmark-csv", type=Path, help="also run 32 full-LAZ and 10 cropped-LAS timed runs")
     args = parser.parse_args()

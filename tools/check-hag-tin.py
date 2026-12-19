@@ -356,7 +356,7 @@ def holdout(args, directory, source, source_layout, profile, dem):
 def acceptance(args, directory, source, profile):
     directory.mkdir()
     area = HAG["Area"](profile.name, profile.laz, profile.points, *profile.dem_area)
-    dem_args = argparse.Namespace(dem_dir=profile.dem.resolve(), gdal=args.gdal)
+    dem_args = argparse.Namespace(dem_dir=profile.dem.resolve(), gdal=args.gdal, swissalti3d=False)
     dem = HAG["prepare_dem"](dem_args, area, directory)
     prepared = subset(args, directory / "prepare", source, profile)
     prepared_layout = las_layout(prepared)

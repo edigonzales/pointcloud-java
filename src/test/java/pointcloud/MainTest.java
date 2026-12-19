@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -278,6 +279,22 @@ class MainTest {
     }
 
     @Test
+    void copiesUnknownWktWithoutResolvingIt(@TempDir Path temp) throws IOException {
+        byte[] wkt = "LOCAL_CS[\"Survey grid\",UNIT[\"metre\",1]]\0".getBytes(StandardCharsets.UTF_8);
+        Path source = addProjectionRecord(temp, LasIoTest.fixture(8, "las"), 2112, wkt, true);
+        Path target = temp.resolve("copy.las");
+        Path config = writePipeline(temp.resolve("pipeline.json"), source, target, "");
+        var errors = new ByteArrayOutputStream();
+        assertEquals(0, Main.run(new String[]{"pipeline", config.toString()},
+                new PrintStream(new ByteArrayOutputStream()), new PrintStream(errors)), errors::toString);
+        var copy = LasIoTest.bytes(target);
+        int start = copy.capacity() - 60 - wkt.length;
+        assertEquals(2112, copy.getChar(start + 18));
+        assertEquals(wkt.length, copy.getLong(start + 20));
+        assertArrayEquals(wkt, java.util.Arrays.copyOfRange(copy.array(), start + 60, start + 60 + wkt.length));
+    }
+
+    @Test
     void refusesLasOutputThatAliasesPipelineConfiguration(@TempDir Path temp) throws IOException {
         Path config = temp.resolve("pipeline.las");
         writePipeline(config, LasIoTest.fixture(3, "laz"), config, "");
@@ -337,7 +354,8 @@ class MainTest {
         try (var source = new LasReader(input, 2);
              var elevation = new GeoTiffOutput(input, target, false, source.header(), source.data);
              var mask = new GeoTiffOutput(elevation, support)) {
-            elevation.prepare(0, 0, 1, 1, 1, new double[][]{{17}}, List.of("elevation"), Double.NaN, false);
+            elevation.prepare(0, 0, 1, 1, 1, new double[][]{{17}}, List.of(elevation.valueBand("elevation", Dimension.Z)), true,
+                    Double.NaN, false);
             mask.prepareSupport(0, 0, 1, 1, 1, new byte[]{1}, false);
 
             try {

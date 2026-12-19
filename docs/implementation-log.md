@@ -2339,3 +2339,204 @@ Die Realdatenabnahmen für Ausreissermarkierung und Querschnitte
 einschliesslich St. Gallen über HTTPS bestanden erneut. Eine gemeinsame
 Riedholz-Pipeline mit Ausreisserauswahl, Querschnitt und HAG lieferte
 12’205 geprüfte Originalpunkte in LAS und Profil-CSV.
+
+## R6.2 – Projektion aus LAS-Metadaten
+
+Ausgang ce88b40 mit GeoTools, `./gradlew clean check installDist distZip`
+und unveränderte JVM-Distribution für den späteren Vergleich gesichert.
+CRS Java 5b19648 aus dem isolierten Maven-Verzeichnis. Nach Abbruch einer
+langsamen Online-Auflösung mit GeoTools bestand `./gradlew --offline
+-PsogeoMirrorUsername= -PsogeoMirrorPassword= clean check installDist distZip`
+auf macOS ARM64 mit GraalVM 25 und 366 Tests. `actionlint` und
+`git diff --cached --check` bestanden.
+
+`python3 tools/check-real-data.py "$PDAL"` verglich mit PDAL 2.10.2
+496’586 vollständige Records ohne Unterschied. SIGTERM hinterliess keine
+Datei. Der zusätzliche `check-hag-dem.py --lv95-wkt`-Lauf mit einem
+synthetischen GDAL-Raster auf 449.125 m bestätigte die drei Originalrecords,
+Confidence und HAG (−9.125, 0.875, 10.875 m) mit 0 m Abweichung.
+Beim Vorversuch mit 427.125 m fehlte der negative Fall. Das amtliche
+2019-DTM lieferte HTTP 403 für Range-Anfragen. Der Realdatenvergleich
+für HAG steht für R6.5/R6.6 aus. `downloadTestData -Ptile=2019-urban`
+ergänzte die beiden vorhandenen LAZ-Kacheln um 52’116’409 Bytes.
+
+Der unabhängige Review bestätigte zusätzlich WKT2, gemischte VLRs und
+EVLRs sowie unveränderte LAS-Projektionsdaten. Nach Präzisierung der
+Dokumentation erneuter Review und Vereinfachungsreview ohne offene
+Befunde. Der verbliebene GeoTools-Vergleich des DEM entfällt in R6.5.
+
+## R6.3 – Rasterausgabe
+
+Ab 07116ed mit Raster Java 807d65b und CRS Java 5b19648 aus der lokalen
+Maven-Ablage. Mit den Offline-Optionen von R6.2 bestand
+`./gradlew clean check installDist distZip` einschliesslich 368 Tests.
+`python3 tools/check-ground-grid.py "$PDAL" --release` verglich je 40’000
+Zellen für vier Varianten. Maximaler absoluter Fehler 4,55 · 10⁻¹³ für Z
+und 5,09 · 10⁻¹¹ für Intensität. `python3 tools/check-dtm.py "$PDAL"
+--support-mask` prüfte Stadt und Wald mit und ohne Kantenlimit, einschliesslich
+der Codes 0/1/2 und der nächsten Stützpunkte. Keine abweichenden Gültigkeitsmasken.
+Vier bzw. zwei abweichende Interpolationen liessen sich aus den beteiligten
+Dreiecken reproduzieren (maximal 0,00301 bzw. 0,01639 m).
+
+Der unabhängige Review zeigte bei unkomprimierten einzeiligen Rastern
+256-fache Randfüllung. Der neue 2048×1-Test schlug vor der Korrektur fehl.
+Die Kacheln werden jetzt je Achse auf ein Vielfaches von 16 bis maximal 256
+begrenzt. Nach Wiederholung der Prüfungen bestanden der zweite unabhängige
+Review und das Vereinfachungsreview. Die temporäre Datei bleibt für die
+gemeinsame Veröffentlichung von DTM, Maske und Metadaten erforderlich.
+
+## R6.4 – Vertikales CRS und Bandeinheiten
+
+Ausgang 3d89e13. `./gradlew clean check installDist distZip` mit den
+Offline-Optionen von R6.2 bestand mit 381 Tests. Ein Punkt des neuen
+HAG-Metadatentests lag auf dem ausgeschlossenen Südrand und wurde ins
+Raster verschoben. Die separaten Randtests blieben unverändert.
+GDAL 3.13.3 prüfte die lokale CLI mit kleinen LAS-Fixtures sowohl für
+EPSG:2056 + 5728 als auch für 2056 + 5729. Z und DTM behielten den
+Höhenbezug, HAG, Streuung allein, Intensität, Anzahl und Stützmaske
+nur das horizontale CRS. Die vier Z-Bänder min, count, stdev und p90
+hatten die Einheiten m, 1, m und m. Die Maske enthielt 1 und 2 ohne
+NoData. JUnit prüfte auch Anteile, fehlende Angaben, GeoKey 4099 und
+Fehler ohne Teilausgabe. Der erste unabhängige Review fand ein allein
+stehendes Höhendatum (4098) und eine ungeklärte vertikale WKT-Komponente
+bei Z-Streuung. Beide Fehler wurden zuerst mit roten Tests reproduziert.
+Nach der Korrektur und Wiederholung der Prüfungen blieben der zweite
+unabhängige Review und das Vereinfachungsreview
+ohne offene Befunde. Die LAS-Einheit bleibt separat erhalten, da sie
+auch ohne vertikalen EPSG-Code vorliegen kann.
+
+## R6.5 – Lokale DEM-Abfrage ohne GeoTools
+
+Ab acfc4d6 beziehen HAG und die Reader-Tests die lokalen Maven-Artefakte
+von Raster Java und CRS Java. Die WKT-Regressionen bleiben als Texte,
+unabhängige GDAL-GeoTIFFs ergänzen sie. Der Filter prüft Band, Einheiten,
+Gitter, CRS und Zellzahl vor dem Lesen. Das Float64-Array wird direkt
+weiterverwendet. Eine Datei bleibt während des Punktlaufs nicht geöffnet.
+
+`./gradlew clean check installDist distZip` bestand mit 387 Tests.
+`./gradlew --offline -PsogeoMirrorUsername= -PsogeoMirrorPassword= check
+installDist distZip` bestand mit lokalem Cache. Die Abhängigkeitsberichte
+für `runtimeClasspath` einschliesslich `-Pexperiments`, ZIP und `jdeps`
+zeigen keine GeoTools- oder HSQLDB-Laufzeit. Die Distribution umfasst neun
+JARs. JTS und Tinfour bleiben für Geometrie und Triangulation.
+
+`python3 tools/check-real-data.py "$PDAL"` verglich 496’586 Records ohne
+Differenz. SIGTERM hinterliess keine Teilausgabe. `check-hag-dem.py` mit
+`--lv95-wkt` und der Fixture von R6.2 ergab maximal 0 m HAG-Differenz.
+`check-raster-percentile-memory.py` bestand unter `-Xmx512m` mit 4 Millionen
+Punkten in einer und in einer Million Zellen sowie dem Überlaufversuch.
+Der GDAL-Bandvergleich aus R6.4 bestand erneut.
+
+Beim erneuten Range-Versuch lieferte das amtliche DTM HTTP 403. Für den
+unabhängigen Funktionstest erzeugte PDAL je 502 × 502 Zellen aus den
+echten LAZ-Bodenpunkten (Klasse 2, Minimum, Binmode, Fenster 4, danach
+GDAL FillNodata). Mit diesen expliziten `--dem-dir`-Eingaben bestätigte
+`check-hag-dem.py` für Stadt und Wald 3’536’011 bzw. 10’315’264
+vollständige Records ohne Abweichung sowie bytegleiche Java-Ergebnisse
+mit einem und vier Workern. Der Abgleich mit den amtlichen Ausschnitten
+bleibt in R6.6 gesondert ausgewiesen.
+
+Das unabhängige Review zeigte eine fehlende Z-Abbildung bei einbandigen
+GDAL-Höhenmodellen. Die Regressionstests für Scale 0,5 und 0 bei Offset
+10 scheiterten zunächst. Mit der Korrektur ergab Rohwert 400 die Höhen
+210 bzw. 10, Roh-NoData blieb ungültig. Build, HAG und GDAL wurden
+wiederholt. Der zweite unabhängige Review bestätigte für LN02 und LHN95
+je 489,985 m HAG bei LAS-Z 699,985 m. Keine offenen Befunde nach dem
+Vereinfachungsreview. Gitter und CRS-Vergleich kommen direkt aus den
+Bibliotheken, die frühere parallele Geometrie- und WKT-Logik entfällt.
+
+## R6.6 – Gemeinsame Abnahme mit lokalen Snapshots und swissALTI3D
+
+Geprüfter Stand am 19. Dezember 2026 auf macOS ARM64. CRS Java `5b19648`
+und Raster Java `807d65b` als `0.1.0-SNAPSHOT` in einer isolierten
+Maven-Ablage, Pointcloud `6644c15`. Referenzen waren PDAL 2.10.2 und
+GDAL 3.13.3. Die 8 JVM- und 8 Native-Tests von CRS Java sowie die 82 JVM-
+und 82 Native-Tests von Raster Java, der vollständige GDAL-Lauf und die
+387 Pointcloud-Tests gelten für diese unveränderten Produktstände.
+
+Das entpackte Pointcloud-ZIP enthielt die beiden JARs bytegleich zur
+Ablage. Die HAG-Pipeline las die ZSTD-COGs mit Höhe und Anzahl aus dem
+externen Java-21-Projekt und seinem Native Binary. Für fünf LAS-Punkte
+waren Minimum und Maximum 94,75 und 293,75 m. EPSG:5728 und fehlende
+vertikale LAS-Angabe funktionierten. EPSG:5729, das dimensionslose
+Zählband als DEM und ein NoData-Treffer führten zu den erwarteten Fehlern.
+
+`./gradlew downloadTestData -Ptile=2019-riedholz` ergänzte Stadt und Wald
+um 30’303’122 Bytes nach Entfernen der lokalen 2014-Kopie aus dem Worktree.
+Die ursprüngliche Datei blieb erhalten. Die drei LAZ-Dateien im Worktree
+belegen zusammen 165’667’253 Bytes. Für Riedholz erzeugten PDAL und GDAL
+wie in R6.5 ein eigenes DEM auf dem Gitter der Referenzwerkzeuge.
+
+- `python3 tools/check-ground-grid.py "$PDAL"` mit und ohne `--release`
+  verglich sieben Varianten mit je 40’000 Zellen. `check-dtm.py "$PDAL"
+  --support-mask` bestätigte die Werte und die erklärten vier bzw. zwei
+  abweichenden Interpolationen aus R6.3. Keine abweichenden Gültigkeitsmasken.
+- `check-hag-dem.py "$PDAL" --lv95-wkt --dem-dir …` prüfte die drei
+  zusätzlichen LAS-1.4-Punkte auf dem aus Bodenpunkten abgeleiteten
+  Stadt-DEM. Maximale HAG-Abweichung 0 m.
+- `python3 tools/check-raster-percentiles.py "$PDAL" --dem-dir …` verglich
+  LAZ und ausgeschnittenes LAS. Alle 40’000 Zählwerte und NoData-Masken
+  stimmen überein. Maximaler absoluter Fehler bei p50 0 m, bei p90
+  3,55 · 10⁻¹⁵ m.
+- `python3 tools/check-height-thresholds.py "$PDAL" --stress --dem-dir …`
+  bestand für eine Million Zellen und 13 Bänder mit 512 MiB Heap.
+  Separater Zellvergleich mit den PDAL-Zählrastern und GDAL für 599’763
+  Echos und 244 leere Zellen. Alle 40’000 Zellen stimmten exakt, einschliesslich
+  der Anteile für 313’001, 307’748 und 281’621 Echos über 0,5, 2 und 5 m.
+- Separater Vergleich der LAS-Extra-Bytes mit PDAL auf dem Stadt-DEM aus
+  R6.5. Die 3’536’011 ausgewählten Records und die Deskriptoren bestanden
+  den Vergleich, maximaler Float64-HAG-Fehler 0 m. Die festen Sollzahlen
+  für das amtliche DTM in den Abnahmeskripten blieben unverändert.
+- [Messreihe gegen GeoTools](experiments.md#r66--wechsel-von-geotools-zu-raster-java)
+  mit `/usr/bin/time -lp` und separaten JFR-Läufen für `HagDem.load`.
+
+### Referenzwechsel auf swissALTI3D
+
+Der kantonale Server meldete bei HEAD HTTP 200, bei Range-Anfragen
+wiederholt HTTP 403. Ein vollständiger Bezug von 24’654’269’155 Bytes
+überschreitet das Datenbudget. Auf Benutzerwunsch erfolgte die Abnahme
+mit den [COGs von swisstopo](provenance.md#swissalti3d-2019). Die bisherigen
+Sollwerte für das kantonale DTM wurden bei dieser Abnahme nicht verifiziert.
+Der erste unabhängige Review der Messreihe führte zu präziseren Angaben
+zu Blockgrössen und Messaufrufen. Der erneute GDAL-Abgleich der acht
+Raster und der Probelauf des Messaufrufs bestätigten die Zwischenbilanz.
+
+Ein Vorversuch mit direkter Verkleinerung des GDAL-Mosaiks wich in
+Riedholz um bis zu 0,39032 m vom Mittel der Originalzellen ab. Nach
+getrenntem Lesen und Mitteln ist die maximale Differenz in allen drei
+Fenstern 0 m. Das Native Binary von Raster Java las die Kachel 2610-1232
+direkt per HTTPS. Der mit `clip --bounds 2610109,1232539,2610311,1232741
+--cog --compression deflate --tile 128,128` erzeugte Ausschnitt mit
+404 × 404 Zellen stimmte exakt mit dem GDAL-Fenster überein. Für diesen
+0,5-m-COG als lokales DEM stimmten alle 40’000 Zellen des Anteilsrasters
+zwischen Pointcloud und PDAL überein.
+
+Die [Referenzbefehle](../README.md) mit `--swissalti3d --dem-dir .cache`
+liefen ab leerem swisstopo-Cache. PDAL ermittelte die neuen Referenzzahlen
+vor der Aufnahme in die Skripte. Der bisherige Solothurn-Standard bleibt
+getrennt und unverändert.
+
+- Stadt und Wald mit 1-m-DEM ergaben 3’466’291 bzw. 10’266’547 ausgewählte
+  Records ohne Differenz zu PDAL. Ein und vier Java-Worker lieferten
+  bytegleiche Ergebnisse. `--las-extra-bytes` und `--lv95-wkt` ergaben
+  maximal 0 m HAG-Fehler.
+- In Riedholz überschritten 313’427, 305’350 und 278’245 von 599’763
+  Echos die Grenzen 0,5, 2 und 5 m. Alle 40’000 Zellen einschliesslich
+  der 244 leeren Zellen stimmten exakt überein. Bei p50 und p90 waren
+  die maximalen Differenzen 0 und 3,55 · 10⁻¹⁵ m. Auch `--stress` mit
+  einer Million Zellen und 13 Bändern unter `-Xmx512m` bestand.
+
+Der erneute Build `./gradlew clean check installDist distZip` bestand mit
+387 Tests. Alle Dateien im ZIP entsprachen der zuvor geprüften Distribution.
+`python3 -m py_compile` und `--help` für die vier betroffenen Skripte
+bestanden. Der Test mit einem gezielt vertauschten Cache-Fenster brach
+wie erwartet ab. Der Solothurn-Pfad wurde mit der lokalen LV95-Fixture
+geprüft. Ein kompletter TIN-Vergleich mit dem kantonalen DTM war wegen
+HTTP 403 nicht möglich.
+
+Unabhängiger Review und anschliessender Vereinfachungsreview ohne offene
+Befunde für die gewählte swisstopo-Referenz. Alle drei DEMs stimmten
+byteweise mit den unabhängig vorbereiteten Fenstern überein. Die
+Aufbereitung ist in den bestehenden Referenzwerkzeugen gebündelt.
+R6.6 ist mit swissALTI3D lokal abgenommen. Externe CI, Merge und
+Publikation sind separat.

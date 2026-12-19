@@ -1,5 +1,7 @@
 package pointcloud;
 
+import ch.so.agi.raster.RasterMetadata;
+
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -170,14 +172,24 @@ final class GroundGridWriter {
             finishPercentiles();
         }
         finishBands();
-        var names = new ArrayList<String>(outputBands.length);
-        grid.bands.forEach(band -> names.add(band.label()));
-        grid.percentiles.forEach(percentile -> names.add("p" + percentile));
+        var descriptions = new ArrayList<RasterMetadata.BandMetadata>(outputBands.length);
+        boolean absoluteHeight = grid.dimension == Dimension.Z && !grid.percentiles.isEmpty();
+        for (Band band : grid.bands) {
+            descriptions.add(band == Band.COUNT ? GeoTiffOutput.unitlessBand(band.label())
+                    : output.valueBand(band.label(), grid.dimension));
+            if (grid.dimension == Dimension.Z && band != Band.COUNT && band != Band.STDEV) {
+                absoluteHeight = true;
+            }
+        }
+        for (int percentile : grid.percentiles) {
+            descriptions.add(output.valueBand("p" + percentile, grid.dimension));
+        }
         for (double threshold : grid.heightThresholds) {
-            names.add("fraction_above_" + BigDecimal.valueOf(threshold).stripTrailingZeros().toPlainString());
+            String label = "fraction_above_" + BigDecimal.valueOf(threshold).stripTrailingZeros().toPlainString();
+            descriptions.add(GeoTiffOutput.unitlessBand(label));
         }
         output.prepare(grid.originX, grid.originY, grid.resolution, grid.width, grid.height,
-                outputBands, names, grid.nodata, grid.deflate);
+                outputBands, descriptions, absoluteHeight, grid.nodata, grid.deflate);
     }
 
     private void finishPercentiles() throws IOException {
