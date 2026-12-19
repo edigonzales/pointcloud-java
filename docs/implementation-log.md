@@ -2339,3 +2339,28 @@ Die Realdatenabnahmen für Ausreissermarkierung und Querschnitte
 einschliesslich St. Gallen über HTTPS bestanden erneut. Eine gemeinsame
 Riedholz-Pipeline mit Ausreisserauswahl, Querschnitt und HAG lieferte
 12’205 geprüfte Originalpunkte in LAS und Profil-CSV.
+
+## R6.2 – Projektion aus LAS-Metadaten
+
+Ausgang ce88b40 mit GeoTools, `./gradlew clean check installDist distZip`
+und unveränderte JVM-Distribution für den späteren Vergleich gesichert.
+CRS Java 5b19648 aus dem isolierten Maven-Verzeichnis. Nach Abbruch einer
+langsamen Online-Auflösung mit GeoTools bestand `./gradlew --offline
+-PsogeoMirrorUsername= -PsogeoMirrorPassword= clean check installDist distZip`
+auf macOS ARM64 mit GraalVM 25 und 366 Tests. `actionlint` und
+`git diff --cached --check` bestanden.
+
+`python3 tools/check-real-data.py "$PDAL"` verglich mit PDAL 2.10.2
+496’586 vollständige Records ohne Unterschied. SIGTERM hinterliess keine
+Datei. Der zusätzliche `check-hag-dem.py --lv95-wkt`-Lauf mit einem
+synthetischen GDAL-Raster auf 449.125 m bestätigte die drei Originalrecords,
+Confidence und HAG (−9.125, 0.875, 10.875 m) mit 0 m Abweichung.
+Beim Vorversuch mit 427.125 m fehlte der negative Fall. Das amtliche
+2019-DTM lieferte HTTP 403 für Range-Anfragen. Der Realdatenvergleich
+für HAG steht für R6.5/R6.6 aus. `downloadTestData -Ptile=2019-urban`
+ergänzte die beiden vorhandenen LAZ-Kacheln um 52’116’409 Bytes.
+
+Der unabhängige Review bestätigte zusätzlich WKT2, gemischte VLRs und
+EVLRs sowie unveränderte LAS-Projektionsdaten. Nach Präzisierung der
+Dokumentation erneuter Review und Vereinfachungsreview ohne offene
+Befunde. Der verbliebene GeoTools-Vergleich des DEM entfällt in R6.5.

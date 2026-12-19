@@ -1,21 +1,16 @@
 package pointcloud;
 
+import ch.so.agi.crs.CrsCatalog;
+
 import it.geosolutions.imageio.plugins.tiff.BaselineTIFFTagSet;
 import it.geosolutions.imageio.plugins.tiff.TIFFDirectory;
 import it.geosolutions.imageio.plugins.tiff.TIFFField;
 import it.geosolutions.imageio.plugins.tiff.TIFFTag;
 import it.geosolutions.imageioimpl.plugins.tiff.TIFFImageWriterSpi;
 import org.eclipse.imagen.NotAColorSpace;
-import org.geotools.api.referencing.FactoryException;
-import org.geotools.api.referencing.crs.CoordinateReferenceSystem;
-import org.geotools.api.referencing.crs.ProjectedCRS;
-import org.geotools.api.referencing.crs.VerticalCRS;
-import org.geotools.coverage.grid.io.imageio.geotiff.CRS2GeoTiffMetadataAdapter;
 import org.geotools.coverage.grid.io.imageio.geotiff.GeoTiffConstants;
 import org.geotools.coverage.grid.io.imageio.geotiff.GeoTiffIIOMetadataEncoder;
 import org.geotools.gce.geotiff.GeoTiffWriter;
-import org.geotools.referencing.CRS;
-import org.geotools.referencing.crs.DefaultCompoundCRS;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageTypeSpecifier;
@@ -31,9 +26,7 @@ import java.awt.image.DataBufferDouble;
 import java.awt.image.Raster;
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -44,21 +37,12 @@ import java.util.List;
 final class GeoTiffOutput implements AutoCloseable {
     static final double NODATA = -9999;
     static final int MAX_CELLS = 1_000_000;
-    static final int VERTICAL_TYPE_KEY = 4096;
-    private static final int COORDINATE_SYSTEM_WKT = 2112;
-    private static final int GEO_KEY_DIRECTORY = 34735;
-    private static final int GEO_DOUBLE_PARAMS = 34736;
-    private static final int GEO_ASCII_PARAMS = 34737;
-    private static final int PROJECTED_TYPE_KEY = 3072;
-    private static final int LV95_EPSG = 2056;
-    private static final int MAX_PROJECTION_BYTES = 65_535;
     private static final int PENDING_EXTRA_SAMPLES = BaselineTIFFTagSet.TAG_EXTRA_SAMPLES - 1;
 
     private final Path input;
     private final Path target;
     private final boolean overwrite;
-    // The validated direct LV95 path does not need a GeoTools CRS object.
-    private final CoordinateReferenceSystem crs;
+    private final CrsCatalog.Identity crs;
     private Path temporary;
 
     GeoTiffOutput(Path input, Path target, boolean overwrite, LasHeader header, PositionalSource source)
@@ -67,7 +51,10 @@ final class GeoTiffOutput implements AutoCloseable {
         this.target = target.toAbsolutePath();
         this.overwrite = overwrite;
         checkTarget();
-        crs = resolveCrs(header, source, false);
+        crs = LasCrs.read(header, source, CrsCatalog.load());
+        if (crs.horizontal().isEmpty()) {
+            throw new IOException("Cannot resolve LAS CRS: no supported horizontal EPSG code or definition");
+        }
     }
 
     GeoTiffOutput(GeoTiffOutput elevation, Path target) throws IOException {
@@ -79,7 +66,7 @@ final class GeoTiffOutput implements AutoCloseable {
     }
 
     boolean isProjected() {
-        return crs == null || crs instanceof ProjectedCRS;
+        return crs.horizontal().orElseThrow().kind() == CrsCatalog.Kind.PROJECTED;
     }
 
     static void validateGrid(double originX, double originY, double resolution, int width, int height) {
@@ -179,193 +166,16 @@ final class GeoTiffOutput implements AutoCloseable {
         }
     }
 
-    static CoordinateReferenceSystem samplingCrs(LasHeader header, PositionalSource source) throws IOException {
-        return resolveCrs(header, source, true);
-    }
-
-    private static CoordinateReferenceSystem resolveCrs(LasHeader header, PositionalSource source, boolean includeVertical)
-            throws IOException {
-        String usage = includeVertical ? "HAG DEM" : "GeoTIFF output";
-        var records = new LasHeader.VariableRecord[2];
-        long[] auxiliaryLengths = {-1, -1};
-        LasHeader.RecordVisitor findProjection = record -> {
-            if (!record.userId().equals("LASF_Projection")) {
-                return;
-            }
-            if (record.recordId() == GEO_DOUBLE_PARAMS || record.recordId() == GEO_ASCII_PARAMS) {
-                int index = record.recordId() == GEO_DOUBLE_PARAMS ? 0 : 1;
-                // Missing and ambiguous references both disqualify the direct path.
-                auxiliaryLengths[index] = auxiliaryLengths[index] == -1 ? record.length() : -2;
-                return;
-            }
-            int slot = switch (record.recordId()) {
-                case COORDINATE_SYSTEM_WKT -> 0;
-                case GEO_KEY_DIRECTORY -> 1;
-                default -> -1;
-            };
-            if (slot >= 0) {
-                if (records[slot] != null) {
-                    throw new IOException("Duplicate LAS projection record " + record.recordId());
-                }
-                records[slot] = record;
-            }
-        };
-        header.visitMetadata(source, false, findProjection);
-        header.visitMetadata(source, true, findProjection);
-
-        try {
-            CoordinateReferenceSystem crs;
-            if (records[0] != null) {
-                byte[] bytes = LasHeader.read(source, records[0].payload(), projectionSize(records[0])).array();
-                int end = 0;
-                while (end < bytes.length && bytes[end] != 0) {
-                    end++;
-                }
-                crs = CRS.parseWKT(new String(bytes, 0, end, StandardCharsets.UTF_8));
-            } else if (records[1] != null) {
-                var directory = geoKeyDirectory(source, records[1]);
-                if (!includeVertical && isDirectLv95(directory, auxiliaryLengths[0], auxiliaryLengths[1])) {
-                    return null;
-                }
-                crs = CRS.decode("EPSG:" + epsgCode(directory), true);
-                if (includeVertical) {
-                    int vertical = verticalCode(directory);
-                    if (vertical != 0) {
-                        crs = new DefaultCompoundCRS("LAS CRS", crs, verticalCrs(vertical));
-                    }
-                }
-            } else {
-                throw new IOException("Missing LAS CRS for " + usage);
-            }
-            var horizontal = CRS.getHorizontalCRS(crs);
-            if (horizontal == null) {
-                throw new IOException("LAS CRS has no horizontal component for " + usage);
-            }
-            return includeVertical ? crs : horizontal;
-        } catch (FactoryException e) {
-            throw new IOException("Cannot resolve LAS CRS for " + usage + ": " + e.getMessage(), e);
-        }
-    }
-
-    private static int verticalCode(ByteBuffer directory) throws IOException {
-        int result = 0;
-        boolean found = false;
-        for (int i = 0; i < directory.getChar(6); i++) {
-            int offset = 8 + i * 8;
-            if (directory.getChar(offset) == VERTICAL_TYPE_KEY) {
-                if (found || directory.getChar(offset + 2) != 0 || directory.getChar(offset + 4) != 1) {
-                    throw new IOException("Invalid LAS vertical CRS GeoKey");
-                }
-                found = true;
-                result = directory.getChar(offset + 6);
-            }
-        }
-        return result;
-    }
-
-    static VerticalCRS verticalCrs(int code) throws FactoryException {
-        var crs = CRS.decode("EPSG:" + code, true);
-        if (crs instanceof VerticalCRS vertical) {
-            return vertical;
-        }
-        throw new FactoryException("EPSG:" + code + " is not a vertical CRS");
-    }
-
-    private static int projectionSize(LasHeader.VariableRecord record) throws IOException {
-        if (record.length() == 0 || record.length() > MAX_PROJECTION_BYTES) {
-            throw new IOException("Invalid size of LAS projection record " + record.recordId());
-        }
-        return (int) record.length();
-    }
-
-    private static ByteBuffer geoKeyDirectory(PositionalSource source, LasHeader.VariableRecord record) throws IOException {
-        int size = projectionSize(record);
-        var directory = LasHeader.read(source, record.payload(), size);
-        if (size < 8 || directory.getChar(0) != 1 || directory.getChar(6) > (size - 8) / 8) {
-            throw new IOException("Invalid LAS GeoKey directory");
-        }
-        return directory;
-    }
-
-    private static boolean isDirectLv95(ByteBuffer directory, long doubleBytes, long asciiBytes) {
-        int count = directory.getChar(6);
-        if (directory.getChar(2) != 1 || directory.getChar(4) != 0 || directory.capacity() != 8 + count * 8) {
-            return false;
-        }
-        boolean model = false;
-        boolean projection = false;
-        int previous = 0;
-        for (int i = 0; i < count; i++) {
-            int offset = 8 + i * 8;
-            int key = directory.getChar(offset);
-            int location = directory.getChar(offset + 2);
-            int length = directory.getChar(offset + 4);
-            int value = directory.getChar(offset + 6);
-            if (key <= previous) {
-                return false;
-            }
-            previous = key;
-            boolean direct = location == 0 && length == 1;
-            switch (key) {
-                case GeoTiffConstants.GTModelTypeGeoKey -> model = direct && value == 1;
-                case PROJECTED_TYPE_KEY -> projection = direct && value == LV95_EPSG;
-                default -> {
-                    // The cantonal headers also carry citation, angular unit and datum shift keys.
-                    boolean supported = switch (key) {
-                        case 1025 -> direct && value == GeoTiffConstants.RasterPixelIsArea;
-                        case 1026, 2049 -> location == GEO_ASCII_PARAMS && length > 0
-                                && value + length <= asciiBytes;
-                        case 2054 -> direct && value == 9102;
-                        case 2062 -> location == GEO_DOUBLE_PARAMS && length == 3
-                                && doubleBytes % Double.BYTES == 0 && value + length <= doubleBytes / Double.BYTES;
-                        case 3076 -> direct && value == 9001;
-                        default -> false;
-                    };
-                    if (!supported) {
-                        return false;
-                    }
-                }
-            }
-        }
-        return model && projection;
-    }
-
-    private static int epsgCode(ByteBuffer directory) throws IOException {
-        int geodetic = 0;
-        int projected = 0;
-        for (int i = 0; i < directory.getChar(6); i++) {
-            int offset = 8 + 8 * i;
-            int key = directory.getChar(offset);
-            if (key == 2048 || key == PROJECTED_TYPE_KEY) {
-                int value = directory.getChar(offset + 2) == 0 && directory.getChar(offset + 4) == 1
-                        ? directory.getChar(offset + 6) : -1;
-                if (key == PROJECTED_TYPE_KEY) {
-                    projected = value;
-                } else {
-                    geodetic = value;
-                }
-            }
-        }
-        int code = projected == 0 ? geodetic : projected;
-        if (code < 1024 || code >= 32767) {
-            throw new IOException("LAS GeoKey directory has no supported horizontal EPSG code");
-        }
-        return code;
-    }
-
     /** Encode a north-up raster backed by the caller's sample arrays. */
-    private static void write(Path target, CoordinateReferenceSystem crs, double originX, double originY,
+    private static void write(Path target, CrsCatalog.Identity crs, double originX, double originY,
                               double resolution, BufferedImage image,
                               List<String> bandNames, double nodata, boolean deflate) throws IOException {
         int extraSamples = image.getSampleModel().getNumBands() - 1;
-        GeoTiffIIOMetadataEncoder encoder;
-        if (crs == null) {
-            encoder = new GeoTiffIIOMetadataEncoder();
-            encoder.addGeoShortParam(GeoTiffConstants.GTModelTypeGeoKey, 1);
-            encoder.addGeoShortParam(PROJECTED_TYPE_KEY, LV95_EPSG);
-        } else {
-            encoder = new CRS2GeoTiffMetadataAdapter(crs).parseCoordinateReferenceSystem();
-        }
+        var encoder = new GeoTiffIIOMetadataEncoder();
+        var horizontal = crs.horizontal().orElseThrow();
+        boolean projected = horizontal.kind() == CrsCatalog.Kind.PROJECTED;
+        encoder.addGeoShortParam(GeoTiffConstants.GTModelTypeGeoKey, projected ? 1 : 2);
+        encoder.addGeoShortParam(projected ? 3072 : 2048, horizontal.epsg());
         encoder.addGeoShortParam(GeoTiffConstants.GTRasterTypeGeoKey, GeoTiffConstants.RasterPixelIsArea);
         encoder.setModelPixelScale(resolution, resolution);
         encoder.setModelTiePoint(0, 0, originX, originY + image.getHeight() * resolution);

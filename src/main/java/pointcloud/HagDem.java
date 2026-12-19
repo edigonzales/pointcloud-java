@@ -1,5 +1,7 @@
 package pointcloud;
 
+import ch.so.agi.crs.CrsCatalog;
+
 import org.geotools.api.parameter.ParameterValue;
 import org.geotools.api.referencing.FactoryException;
 import org.geotools.api.referencing.IdentifiedObject;
@@ -129,23 +131,27 @@ final class HagDem {
                 || demHorizontal == null || reader.getGroundControlPoints() != null) {
             throw new IOException("Missing GeoTIFF CRS or unsupported georeferencing");
         }
-        var lasCrs = GeoTiffOutput.samplingCrs(header, source);
-        if (!sameHorizontalCrs(CRS.getHorizontalCRS(lasCrs), demHorizontal)) {
-            throw new IOException("DEM horizontal CRS differs from LAS horizontal CRS");
-        }
-        var lasVertical = CRS.getVerticalCRS(lasCrs);
-        VerticalCRS demVertical = CRS.getVerticalCRS(demCrs);
-        // The GeoTools projected GeoTIFF path keeps the horizontal CRS only.
-        String verticalKey = metadata.getGeoKey(GeoTiffOutput.VERTICAL_TYPE_KEY);
-        if (verticalKey != null && !verticalKey.equals("0")) {
-            try {
-                demVertical = GeoTiffOutput.verticalCrs(Integer.parseInt(verticalKey));
-            } catch (FactoryException | NumberFormatException e) {
-                throw new IOException("Cannot resolve DEM vertical CRS GeoKey: " + verticalKey, e);
+        var las = LasCrs.read(header, source, CrsCatalog.load());
+        try {
+            if (las.horizontal().isEmpty() || !sameHorizontalCrs(
+                    CRS.decode("EPSG:" + las.horizontal().orElseThrow().epsg(), true), demHorizontal)) {
+                throw new IOException("DEM horizontal CRS differs from LAS horizontal CRS or is unresolved");
             }
-        }
-        if (lasVertical != null && demVertical != null && !CRS.equalsIgnoreMetadata(lasVertical, demVertical)) {
-            throw new IOException("DEM vertical CRS differs from LAS vertical CRS");
+            var demVertical = CRS.getVerticalCRS(demCrs);
+            String key = metadata.getGeoKey(4096);
+            if (key != null && !key.equals("0")) {
+                if (!(CRS.decode("EPSG:" + key, true) instanceof VerticalCRS vertical)) {
+                    throw new IOException("Invalid DEM vertical CRS");
+                }
+                demVertical = vertical;
+            }
+            if (demVertical != null && las.verticalDeclared() && (las.vertical().isEmpty()
+                    || !CRS.equalsIgnoreMetadata(CRS.decode("EPSG:" + las.vertical().orElseThrow().epsg(), true),
+                    demVertical))) {
+                throw new IOException("DEM vertical CRS differs from LAS vertical CRS");
+            }
+        } catch (FactoryException invalid) {
+            throw new IOException("Cannot resolve sampling CRS", invalid);
         }
     }
 

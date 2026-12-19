@@ -89,6 +89,18 @@ Anzeige liest höchstens 65'535 Byte pro Projektionsrecord und kennzeichnet
 gekürzten Text. [ASPRS LAS 1.4 R16](https://github.com/ASPRSorg/LAS/releases/tag/1.4.R16) ·
 [OGC GeoTIFF 1.1](https://docs.ogc.org/is/19-008r4/19-008r4.html)
 
+Für Rasterausgabe und DEM-Abfragen liest PointCloud Java die
+`LASF_Projection`-Records aus VLRs und EVLRs mit maximal 65’535 Byte pro
+verwendetem Record. WKT (2112) hat Vorrang. Auch ein unbekanntes WKT wird
+nicht durch einen GeoKey-Code ersetzt. Ohne WKT werden Verzeichnis (34735),
+Double-Parameter (34736) und ASCII-Parameter (34737) gemeinsam geprüft.
+Doppelte Records, doppelte Schlüssel oder defekte Verweise führen zum Fehler.
+
+CRS Java kennt horizontal EPSG:2056, 21781, 4326, 3857 und 25832 sowie
+vertikal EPSG:5728 und 5729. Die Identifikation prüft neben IDs auch die
+unterstützten Definitionsparameter. Für `info` und den LAS-Export ohne
+Rasterverarbeitung bleibt die Auflösung optional.
+
 ## Pipelines
 
 Ein JSON-Array oder `{"pipeline":[...]}` beschreibt eine lineare Pipeline.
@@ -377,10 +389,9 @@ in den gewählten Statistikbändern. Bei ausgewähltem `count` muss sie
 ungleich 0 sein. Eine Übereinstimmung mit einem gültigen Mess- oder Füllwert
 führt vor der Veröffentlichung zu einem Fehler.
 
-GeoTools liest das horizontale CRS aus
-LAS-WKT oder direkten EPSG-GeoKeys und schreibt ein GeoTIFF mit
-`PixelIsArea`. Die Ausgabe übernimmt die XY-Koordinaten der Eingabe.
-CRS-Angaben, die sich nicht auflösen lassen, ergeben einen Stagefehler.
+CRS Java identifiziert die horizontale Definition aus dem LAS-WKT oder
+den GeoKeys. Die Ausgabe verwendet `PixelIsArea` und die unveränderten
+XY-Koordinaten der Eingabe. Ein ungeklärtes horizontales CRS ist ein Stagefehler.
 
 `pointsSelected` zählt alle Punkte nach dem letzten Filter.
 `pointsBinned` zählt die davon ins Gitter gefallenen Punkte.
@@ -505,9 +516,9 @@ haben. Der Höhenbezug und die Z-Einheit müssen ebenfalls übereinstimmen.
 Deklarierte Konflikte meldet die Stage als Fehler. Wenn Quellen den
 Höhenbezug offenlassen, stellt der Aufrufer dessen Übereinstimmung sicher.
 
-Deklarieren LAS und DEM horizontal EPSG:2056, prüft die Stage beide
-Definitionen beim Öffnen gegen das kanonische LV95 aus GeoTools. Nur
-die Breite und Länge des Projektionszentrums dürfen um bis zu acht
+Beim Öffnen prüft CRS Java die LAS-Definition. GeoTools vergleicht das
+über den ermittelten EPSG-Code geladene System mit dem DEM. Bei LV95
+(EPSG:2056) dürfen nur die Breite und Länge des Projektionszentrums um bis zu acht
 Double-Rundungseinheiten (ULP) abweichen. So funktioniert das gerundete
 PDAL-WKT auch mit dem amtlichen Solothurner DTM. Achsen, Einheiten,
 Basis-CRS, Datum und die übrigen Projektionsparameter müssen

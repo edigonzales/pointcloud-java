@@ -26,6 +26,19 @@ Record length: 40
 Der Standardbuild verwendet den Gradle-Wrapper und Groovy DSL. Er benötigt
 keine nativen LiDAR-Bibliotheken, Spezialhardware oder Realdaten.
 
+Für die CRS-Prüfung verwendet PointCloud Java
+[CRS Java](https://github.com/edigonzales/crs-java) 0.1.0-SNAPSHOT.
+Für die lokalen Integrationstests vor der SOGEO-Publikation setze
+`ORG_GRADLE_PROJECT_sogeoSnapshotsUrl` auf ein separates Maven-Verzeichnis.
+Publiziere die Bibliothek dorthin mit
+`./gradlew publishToMavenLocal -Dmaven.repo.local="$ORG_GRADLE_PROJECT_sogeoSnapshotsUrl"`.
+Ohne diese Angabe bezieht Gradle die Bibliothek aus dem
+[SOGEO-Snapshot-Repository](https://jars.sogeo.services/snapshots/).
+Für die übrigen Abhängigkeiten und Plugins nutzt Gradle mit den Properties
+`sogeoMirrorUsername` und `sogeoMirrorPassword` zuerst den SOGEO-Mirror.
+Die entsprechenden GitHub Secrets heissen `SOGEO_MAVEN_MIRROR_USERNAME`
+und `SOGEO_MAVEN_MIRROR_PASSWORD`. Pull Requests verwenden öffentliche Quellen.
+
 [`readers.copc`](docs/architecture.md#copc-ausschnitte-über-https) liest
 einen Ausschnitt aus den passenden LAZ-Chunks einer COPC-Datei.
 Das Beispiel schreibt einen 200 × 200 m grossen Ausschnitt der

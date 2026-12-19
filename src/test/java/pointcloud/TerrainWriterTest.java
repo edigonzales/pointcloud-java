@@ -1,5 +1,7 @@
 package pointcloud;
 
+import java.util.List;
+
 import org.geotools.api.metadata.spatial.PixelOrientation;
 import org.geotools.gce.geotiff.GeoTiffReader;
 import org.geotools.referencing.CRS;
@@ -45,10 +47,9 @@ class TerrainWriterTest {
     }
 
     @Test
-    void preservesPixelBitsAndMetadataWithDirectLv95Keys() throws Exception {
+    void preservesPixelBitsAndMetadataAcrossGeoKeyRevisions() throws Exception {
         var fast = temp.resolve("direct-lv95.tif");
         var fallback = temp.resolve("fallback-lv95.tif");
-        // GeoTIFF 1.1 directories are handled by the existing fallback.
         var directKeys = new int[]{1, 1, 0, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, 3076, 0, 1, 9001};
         var fallbackKeys = directKeys.clone();
         fallbackKeys[2] = 1;
@@ -59,27 +60,47 @@ class TerrainWriterTest {
     }
 
     @Test
-    void preservesOutputWithCantonalGeoKeyReferencesAndTheirFallback() throws Exception {
+    void checksCantonalGeoKeyParametersAndTheirReferences() throws Exception {
         int[] keys = {1, 1, 0, 8, 1024, 0, 1, 1, 1025, 0, 1, 1, 1026, 34737, 15, 0,
                 2049, 34737, 8, 15, 2054, 0, 1, 9102, 2062, 34736, 3, 0, 3072, 0, 1, 2056,
                 3076, 0, 1, 9001};
         var citation = projectionRecord(34737, "CH1903+ / LV95|CH1903+|\0".getBytes(StandardCharsets.US_ASCII));
-        var parameters = projectionRecord(34736, new byte[3 * Double.BYTES]);
+        var parameters = projectionRecord(34736, ByteBuffer.allocate(3 * Double.BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN).putDouble(674.374).putDouble(15.056).putDouble(405.346).array());
         var valid = temp.resolve("cantonal-geokeys.tif");
         var missing = temp.resolve("missing-geokey-parameter-record.tif");
         var outOfRange = temp.resolve("invalid-geokey-parameter-range.tif");
-        var expected = pipeline(fixture(TRIANGLE, keys, null, parameters, citation), valid, "").run(2, false);
-        assertEquals(expected, pipeline(fixture(TRIANGLE, keys, null, citation), missing, "").run(2, false));
-        keys[27] = 1; // The datum shift can no longer read three doubles starting at index 1.
-        assertEquals(expected, pipeline(fixture(TRIANGLE, keys, null, parameters, citation), outOfRange, "")
-                .run(2, false));
-        assertEquals(-1, Files.mismatch(valid, missing));
-        assertEquals(-1, Files.mismatch(valid, outOfRange));
+        assertEquals(3, pipeline(fixture(TRIANGLE, keys, null, parameters, citation), valid, "")
+                .run(2, false).dtm().cellsCovered());
+        assertEquals(3, java.util.Arrays.stream(samples(valid)).filter(z -> z != -9999).count());
+        for (byte[][] invalid : new byte[][][]{{citation}, {parameters}, {parameters, citation, parameters},
+                {projectionRecord(34736, new byte[24]), citation}, {projectionRecord(34736, new byte[23]), citation}}) {
+            assertThrows(IOException.class, () -> pipeline(fixture(TRIANGLE, keys, null, invalid), missing, "")
+                    .run(2, false));
+            assertNoPartialOutput(missing);
+        }
+        keys[27] = 1;
+        assertThrows(IOException.class, () -> pipeline(fixture(TRIANGLE, keys, null, parameters, citation),
+                outOfRange, "").run(2, false));
+        assertNoPartialOutput(outOfRange);
     }
 
     @Test
     void wktStillTakesPriorityOverDirectKeys() throws Exception {
-        var wkt = CRS.decode("EPSG:4326", true).toWKT();
+        var wkt = """
+                GEOGCS["WGS 84",
+                    DATUM["WGS_1984",
+                        SPHEROID["WGS 84",6378137,298.257223563,
+                            AUTHORITY["EPSG","7030"]],
+                        AUTHORITY["EPSG","6326"]],
+                    PRIMEM["Greenwich",0,
+                        AUTHORITY["EPSG","8901"]],
+                    UNIT["degree",0.0174532925199433,
+                        AUTHORITY["EPSG","9122"]],
+                    AXIS["Latitude",NORTH],
+                    AXIS["Longitude",EAST],
+                    AUTHORITY["EPSG","4326"]]
+                """;
         var target = temp.resolve("wkt-first.tif");
         var source = fixture(TRIANGLE, new int[]{1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 2056}, wkt);
         var error = assertThrows(IOException.class, () -> pipeline(source, target, "").run(2, false));
@@ -88,12 +109,25 @@ class TerrainWriterTest {
     }
 
     @Test
-    void resolvesOtherProjectedCrsThroughGeoTools() throws Exception {
+    void resolvesOtherKnownProjectedCrs() throws Exception {
         var target = temp.resolve("other-projection.tif");
         var source = fixture(TRIANGLE,
-                new int[]{1, 1, 0, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, 3072, 0, 1, 32632}, null);
+                new int[]{1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 25832}, null);
         assertEquals(3, pipeline(source, target, "").run(2, false).dtm().cellsCovered());
-        assertEquals(3, java.util.Arrays.stream(samples(target, 32632)).filter(z -> z != -9999).count());
+        assertEquals(3, java.util.Arrays.stream(samples(target, 25832)).filter(z -> z != -9999).count());
+    }
+
+    @Test
+    void rejectsDuplicateUnknownAndShadowedKeys() throws Exception {
+        var target = temp.resolve("unresolved.tif");
+        int[] keys = {1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 2056};
+        int[] duplicate = {1, 1, 0, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, 3072, 0, 1, 25832};
+        for (var source : List.of(fixture(TRIANGLE, duplicate, null), fixture(TRIANGLE, keys, "INVALID[]"),
+                fixture(TRIANGLE, keys, null, projectionRecord(34735, new byte[8])),
+                fixture(TRIANGLE, new int[]{1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 32632}, null))) {
+            assertThrows(IOException.class, () -> pipeline(source, target, "").run(2, false));
+            assertNoPartialOutput(target);
+        }
     }
 
     @Test

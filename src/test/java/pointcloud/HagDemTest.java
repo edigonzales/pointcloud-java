@@ -339,7 +339,7 @@ class HagDemTest {
     void rejectsMissingOrIncompatibleCrsAndUnreadableTerrain() throws Exception {
         Path input = points(2056, coordinates());
         Path target = temp.resolve("not-published.las");
-        Path incompatible = dem(points(32632, coordinates()), NODATA, new double[]{701, 710, 702, 703});
+        Path incompatible = dem(points(25832, coordinates()), NODATA, new double[]{701, 710, 702, 703});
         Path compatible = dem(input, NODATA, new double[]{701, 710, 702, 703});
         var mismatch = assertThrows(IOException.class,
                 () -> pipeline(input, hag(incompatible, ""), las(target)).run(2, false));
