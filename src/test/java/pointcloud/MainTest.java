@@ -354,7 +354,8 @@ class MainTest {
         try (var source = new LasReader(input, 2);
              var elevation = new GeoTiffOutput(input, target, false, source.header(), source.data);
              var mask = new GeoTiffOutput(elevation, support)) {
-            elevation.prepare(0, 0, 1, 1, 1, new double[][]{{17}}, List.of("elevation"), Double.NaN, false);
+            elevation.prepare(0, 0, 1, 1, 1, new double[][]{{17}}, List.of(elevation.valueBand("elevation", Dimension.Z)), true,
+                    Double.NaN, false);
             mask.prepareSupport(0, 0, 1, 1, 1, new byte[]{1}, false);
 
             try {

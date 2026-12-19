@@ -7,15 +7,25 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.Optional;
 
 /** Resolves projection metadata only for operations that need coordinates in a known CRS. */
-final class LasCrs {
+record LasCrs(CrsCatalog.Identity identity, GeoKeys keys) {
     private static final int WKT = 2112;
     private static final int MAX_BYTES = 65_535;
 
-    private LasCrs() { }
+    Optional<String> heightUnit() throws IOException {
+        if ((identity.verticalDeclared() || keys.shortValue(4098).orElse(0) != 0) && identity.vertical().isEmpty()) {
+            throw new IOException("Cannot resolve LAS vertical CRS or datum");
+        }
+        int verticalUnit = keys.shortValue(4099).orElse(0);
+        if (verticalUnit != 0 && verticalUnit != 9001) {
+            throw new IOException("Unsupported LAS height unit " + verticalUnit);
+        }
+        return verticalUnit == 9001 || identity.vertical().isPresent() ? Optional.of("m") : Optional.empty();
+    }
 
-    static CrsCatalog.Identity read(LasHeader header, PositionalSource source, CrsCatalog catalog) throws IOException {
+    static LasCrs read(LasHeader header, PositionalSource source, CrsCatalog catalog) throws IOException {
         var records = new HashMap<Integer, LasHeader.VariableRecord>();
         LasHeader.RecordVisitor visitor = record -> {
             if (!record.userId().equals("LASF_Projection")) return;
@@ -31,7 +41,7 @@ final class LasCrs {
         if (records.containsKey(WKT)) {
             var text = payload(source, records.get(WKT));
             trimTerminator(text);
-            return catalog.identify(StandardCharsets.UTF_8.newDecoder().decode(text).toString());
+            return new LasCrs(catalog.identify(StandardCharsets.UTF_8.newDecoder().decode(text).toString()), GeoKeys.EMPTY);
         }
         if (!records.containsKey(GeoKeys.DIRECTORY)) throw new IOException("Missing LAS CRS");
         var directory = payload(source, records.get(GeoKeys.DIRECTORY));
@@ -46,7 +56,8 @@ final class LasCrs {
         parameters.asDoubleBuffer().get(doubles);
         trimTerminator(ascii);
         try {
-            return catalog.identify(GeoKeys.of(keys, doubles, StandardCharsets.US_ASCII.decode(ascii).toString()));
+            var geoKeys = GeoKeys.of(keys, doubles, StandardCharsets.US_ASCII.decode(ascii).toString());
+            return new LasCrs(catalog.identify(geoKeys), geoKeys);
         } catch (IOException invalid) {
             throw new IOException("Invalid LAS GeoKey directory: " + invalid.getMessage(), invalid);
         }

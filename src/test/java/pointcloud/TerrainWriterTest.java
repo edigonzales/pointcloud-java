@@ -1,5 +1,7 @@
 package pointcloud;
 
+import ch.so.agi.raster.RasterReader;
+
 import java.util.List;
 
 import org.geotools.api.metadata.spatial.PixelOrientation;
@@ -8,6 +10,7 @@ import org.geotools.referencing.CRS;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.awt.image.DataBuffer;
@@ -28,6 +31,49 @@ class TerrainWriterTest {
     private static final double Z_SCALE = 0.000000001;
     private static final String FILL_NEAREST = ",\"fill_nodata\":\"nearest\"";
     @TempDir Path temp;
+
+    @ParameterizedTest
+    @ValueSource(ints = {5728, 5729})
+    void onlyElevationCarriesTheDeclaredVerticalCrs(int vertical) throws Exception {
+        int[] keys = {1, 1, 1, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, 4096, 0, 1, vertical};
+        var target = temp.resolve("elevation.tif");
+        var mask = temp.resolve("support.tif");
+        pipeline(fixture(TRIANGLE, keys, null), target, supportOption(mask)).run(2, false);
+        try (var dem = RasterReader.open(target); var support = RasterReader.open(mask)) {
+            assertEquals(vertical, dem.metadata().geoKeys().verticalEpsg().orElseThrow());
+            assertEquals("m", dem.metadata().bands().getFirst().unit().orElseThrow());
+            assertTrue(support.metadata().geoKeys().verticalEpsg().isEmpty());
+            assertEquals("1", support.metadata().bands().getFirst().unit().orElseThrow());
+        }
+    }
+
+    @Test
+    void preservesExplicitHeightUnitsWithoutInferringADatum() throws Exception {
+        int[] keys = {1, 1, 1, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, 4099, 0, 1, 9001};
+        var target = temp.resolve("metres.tif");
+        pipeline(fixture(TRIANGLE, keys, null), target, "").run(2, false);
+        try (var dem = RasterReader.open(target)) {
+            assertTrue(dem.metadata().geoKeys().verticalEpsg().isEmpty());
+            assertEquals("m", dem.metadata().bands().getFirst().unit().orElseThrow());
+        }
+        var unknown = temp.resolve("unknown.tif");
+        pipeline(fixture(TRIANGLE), unknown, "").run(2, false);
+        try (var dem = RasterReader.open(unknown)) {
+            assertTrue(dem.metadata().bands().getFirst().unit().isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"4096,5773", "4098,5127", "4099,9002"})
+    void refusesToDiscardUnresolvedHeightInformation(int key, int code) throws Exception {
+        int[] keys = {1, 1, 1, 3, 1024, 0, 1, 1, 3072, 0, 1, 2056, key, 0, 1, code};
+        var target = temp.resolve("unknown.tif");
+        var mask = temp.resolve("mask.tif");
+        var input = fixture(TRIANGLE, keys, null);
+        assertThrows(IOException.class, () -> pipeline(input, target, supportOption(mask)).run(2, false));
+        assertNoPartialOutput(target);
+        assertFalse(Files.exists(mask));
+    }
 
     @Test
     void samplesPlaneAndHullEdgeAtCellCentresWithDoublePrecision() throws Exception {

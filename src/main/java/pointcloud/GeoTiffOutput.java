@@ -28,7 +28,7 @@ final class GeoTiffOutput implements AutoCloseable {
     private final Path input;
     private final Path target;
     private final boolean overwrite;
-    private final CrsCatalog.Identity crs;
+    private final LasCrs crs;
     private Path temporary;
 
     GeoTiffOutput(Path input, Path target, boolean overwrite, LasHeader header, PositionalSource source)
@@ -38,7 +38,7 @@ final class GeoTiffOutput implements AutoCloseable {
         this.overwrite = overwrite;
         checkTarget();
         crs = LasCrs.read(header, source, CrsCatalog.load());
-        if (crs.horizontal().isEmpty()) {
+        if (crs.identity().horizontal().isEmpty()) {
             throw new IOException("Cannot resolve LAS CRS: no supported horizontal EPSG code or definition");
         }
     }
@@ -52,7 +52,7 @@ final class GeoTiffOutput implements AutoCloseable {
     }
 
     boolean isProjected() {
-        return crs.horizontal().orElseThrow().kind() == CrsCatalog.Kind.PROJECTED;
+        return crs.identity().horizontal().orElseThrow().kind() == CrsCatalog.Kind.PROJECTED;
     }
 
     static void validateGrid(double originX, double originY, double resolution, int width, int height) {
@@ -67,11 +67,12 @@ final class GeoTiffOutput implements AutoCloseable {
     }
 
     void prepare(double originX, double originY, double resolution, int width, int height,
-                 double[][] bands, List<String> names, double nodata, boolean deflate) throws IOException {
-        var grid = grid(originX, originY, resolution, width, height);
+                 double[][] bands, List<RasterMetadata.BandMetadata> descriptions, boolean absoluteHeight,
+                 double nodata, boolean deflate) throws IOException {
+        var grid = grid(originX, originY, resolution, width, height, absoluteHeight);
         var metadata = RasterMetadata.numeric(grid, SampleType.Float64,
                 Double.isNaN(nodata) ? OptionalDouble.empty() : OptionalDouble.of(nodata),
-                names.stream().map(GeoTiffOutput::band).toList());
+                descriptions);
         stage(metadata, deflate, (x, y, w, h) -> {
             var tile = new RasterSamples(SampleType.Float64, w * h * bands.length);
             double[] values = tile.doubles();
@@ -88,8 +89,8 @@ final class GeoTiffOutput implements AutoCloseable {
 
     void prepareSupport(double originX, double originY, double resolution, int width, int height,
                         byte[] samples, boolean deflate) throws IOException {
-        var metadata = RasterMetadata.numeric(grid(originX, originY, resolution, width, height),
-                SampleType.UInt8, OptionalDouble.empty(), List.of(band("support")));
+        var metadata = RasterMetadata.numeric(grid(originX, originY, resolution, width, height, false),
+                SampleType.UInt8, OptionalDouble.empty(), List.of(unitlessBand("support")));
         stage(metadata, deflate, (x, y, w, h) -> {
             var tile = new RasterSamples(SampleType.UInt8, w * h);
             for (int row = 0; row < h; row++) {
@@ -99,16 +100,29 @@ final class GeoTiffOutput implements AutoCloseable {
         });
     }
 
-    private RasterGrid grid(double originX, double originY, double resolution, int width, int height)
+    private RasterGrid grid(double originX, double originY, double resolution, int width, int height,
+                            boolean absoluteHeight)
             throws IOException {
-        int epsg = crs.horizontal().orElseThrow().epsg();
-        var keys = isProjected() ? GeoKeys.projected(epsg, OptionalInt.empty())
-                : GeoKeys.geographic(epsg, OptionalInt.empty());
+        int epsg = crs.identity().horizontal().orElseThrow().epsg();
+        var vertical = OptionalInt.empty();
+        if (absoluteHeight && crs.identity().vertical().isPresent()) {
+            vertical = OptionalInt.of(crs.identity().vertical().get().epsg());
+        }
+        var keys = isProjected() ? GeoKeys.projected(epsg, vertical) : GeoKeys.geographic(epsg, vertical);
         return RasterGrid.of(width, height, originX, originY + height * resolution, resolution, -resolution, keys);
     }
 
-    private static RasterMetadata.BandMetadata band(String name) {
-        return new RasterMetadata.BandMetadata(Optional.of(name), OptionalDouble.empty(), OptionalDouble.empty());
+    RasterMetadata.BandMetadata valueBand(String name, Dimension dimension) throws IOException {
+        return band(name, dimension == Dimension.Intensity ? Optional.empty() : crs.heightUnit());
+    }
+
+    static RasterMetadata.BandMetadata unitlessBand(String name) {
+        return band(name, Optional.of("1"));
+    }
+
+    private static RasterMetadata.BandMetadata band(String name, Optional<String> unit) {
+        return new RasterMetadata.BandMetadata(Optional.of(name), OptionalDouble.empty(), OptionalDouble.empty(),
+                unit, Optional.empty());
     }
 
     private static int tileSize(int size) {

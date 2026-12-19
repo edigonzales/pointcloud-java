@@ -153,7 +153,8 @@ class RadiusOutlierTest {
         try (var source = Pipeline.openSequential(input, 2);
              var writer = new GeoTiffOutput(input, dem, false, source.header(), source.data())) {
             writer.prepare(LOCAL_OFFSET[0], LOCAL_OFFSET[1], 1, 2, 2,
-                    new double[][]{{700, 700, 700, 700}}, List.of("elevation"), -9999, false);
+                    new double[][]{{700, 700, 700, 700}}, List.of(writer.valueBand("elevation", Dimension.Z)), true,
+                    -9999, false);
             writer.finish();
         }
         String demFilter = "{\"type\":\"filters.hag_dem\",\"zero_ground\":false,\"raster\":"

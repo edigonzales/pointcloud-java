@@ -358,6 +358,17 @@ Standard sind `min,max,mean,count`. `stdev` gibt die
 Populationsstandardabweichung der Zellwerte an. Bei einem einzigen Punkt
 beträgt sie 0.
 
+Ein DTM oder ein Raster mit absoluten Z-Werten (`min`, `max`, `mean`,
+`p50`, `p90`) übernimmt den deklarierten vertikalen EPSG-Code der Quelle.
+Ein ungeklärtes vertikales CRS oder Datum verhindert auch die Ausgabe
+von Höhenstreuungen. HAG, Streuung,
+Anzahl, Anteile, Intensität und Stützmaske begründen für sich kein
+vertikales CRS. Die Bandeinheit ist `1` für Anzahl, Anteile und Stützmaske.
+Für Höhen und ihre Streuung steht `m` nur bei bekanntem Höhen-CRS oder
+explizitem Metereintrag (GeoKey 4099). Andere explizite Höheneinheiten
+werden nicht umgerechnet und führen bei Höhenausgaben zu einem Fehler.
+Ohne Angabe sowie bei Intensität bleibt die Bandeinheit offen.
+
 `p50` und `p90` geben exakte Zellperzentile für die gewählte Dimension aus.
 Die Bänder folgen auf die regulären Bänder in der Reihenfolge aus
 `output_type`. Bei `height_thresholds` folgen danach die Anteilsbänder.

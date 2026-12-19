@@ -131,7 +131,7 @@ final class HagDem {
                 || demHorizontal == null || reader.getGroundControlPoints() != null) {
             throw new IOException("Missing GeoTIFF CRS or unsupported georeferencing");
         }
-        var las = LasCrs.read(header, source, CrsCatalog.load());
+        var las = LasCrs.read(header, source, CrsCatalog.load()).identity();
         try {
             if (las.horizontal().isEmpty() || !sameHorizontalCrs(
                     CRS.decode("EPSG:" + las.horizontal().orElseThrow().epsg(), true), demHorizontal)) {

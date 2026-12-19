@@ -37,6 +37,50 @@ class GroundGridTest {
 
     @TempDir Path temp;
 
+    @ParameterizedTest
+    @CsvSource({
+            "Z, 'max,count,stdev,p90', 5728, 'm,1,m,m'",
+            "Z, p50, 5728, m",
+            "Z, stdev, 0, m",
+            "Z, count, 0, 1",
+            "Intensity, 'max,count', 0, '-,1'",
+            "HeightAboveGround, 'max,count,p50', 0, 'm,1,m'"
+    })
+    void distinguishesAbsoluteHeightsFromOtherBands(String dimension, String bands, int vertical, String units)
+            throws Exception {
+        Path input = fixture(3, new int[][]{{1, 1, 2}, {3, 3, 10}, {4, 4, 20}, {7, 1, 200}, {1, 7, 400}}, 5728);
+        boolean relative = dimension.equals("HeightAboveGround");
+        String filter = relative ? hag(dem(input, 700, 700, 700, 700)) : "";
+        String options = ",\"dimension\":\"" + dimension + "\",\"output_type\":\"" + bands + "\"";
+        if (relative) options += ",\"height_thresholds\":[2]";
+        var target = temp.resolve("bands.tif");
+        Pipeline.parse(new StringReader(config(input, target, filter, 2, 2, options))).run(2, false);
+        try (var reader = RasterReader.open(target)) {
+            var metadata = reader.metadata();
+            assertEquals(vertical, metadata.geoKeys().verticalEpsg().orElse(0));
+            assertEquals(List.of((relative ? units + ",1" : units).split(",")),
+                    metadata.bands().stream().map(b -> b.unit().orElse("-")).toList());
+        }
+    }
+
+    @Test
+    void unresolvedVerticalWktPreventsHeightStatisticsButAllowsCounts() throws Exception {
+        var las = LasIoTest.bytes(LasIoTest.fixture(8, "las"));
+        String wkt = """
+                COMPD_CS["test",%s,VERT_CS["unknown",VERT_DATUM["unknown",2005],
+                UNIT["US survey foot",0.3048006096012192],AXIS["height",UP]]]
+                """.formatted(CRS.decode("EPSG:2056", true).toWKT());
+        Path input = addProjectionRecord(las, 2112, wkt.getBytes(StandardCharsets.UTF_8), true);
+        Path target = temp.resolve("statistics.tif");
+        String config = config(input, target, "", 2, 2, ",\"output_type\":\"stdev\"");
+        assertThrows(IOException.class, () -> Pipeline.parse(new StringReader(config)).run(2, false));
+        assertFalse(Files.exists(target));
+        Pipeline.parse(new StringReader(config.replace("stdev", "count"))).run(2, false);
+        try (var reader = RasterReader.open(target)) {
+            assertTrue(reader.metadata().geoKeys().verticalEpsg().isEmpty());
+        }
+    }
+
     @Test
     void limitsPaddingOfUncompressedSingleRowTiles() throws Exception {
         var target = temp.resolve("row.tif");
@@ -630,7 +674,8 @@ class GroundGridTest {
         try (var source = Pipeline.openSequential(input, 2);
              var writer = new GeoTiffOutput(input, dem, false, source.header(), source.data())) {
             writer.prepare(ORIGIN_X, ORIGIN_Y, 1, 2, 2, new double[][]{samples},
-                    List.of("elevation"), -9999, false);
+                    List.of(writer.valueBand("elevation", Dimension.Z)), true,
+                    -9999, false);
             writer.finish();
         }
         return dem;
@@ -700,6 +745,10 @@ class GroundGridTest {
     }
 
     private Path fixture(int format, int[][] coordinates) throws Exception {
+        return fixture(format, coordinates, 0);
+    }
+
+    private Path fixture(int format, int[][] coordinates, int vertical) throws Exception {
         var las = LasIoTest.bytes(LasIoTest.fixture(format, "las"));
         las.putDouble(131, .25).putDouble(139, .25).putDouble(147, .5);
         las.putDouble(155, ORIGIN_X).putDouble(163, ORIGIN_Y).putDouble(171, 700);
@@ -710,9 +759,13 @@ class GroundGridTest {
             las.putInt(offset, coordinates[i][0]).putInt(offset + 4, coordinates[i][1]).putInt(offset + 8, coordinates[i][2]);
         }
         if (format == 3) {
-            var keys = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
+            var keys = ByteBuffer.allocate(vertical == 0 ? 24 : 32).order(ByteOrder.LITTLE_ENDIAN);
             for (int value : new int[]{1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 2056}) {
                 keys.putChar((char) value);
+            }
+            if (vertical != 0) {
+                keys.putShort(6, (short) 3).putShort((short) 4096).putShort((short) 0)
+                        .putShort((short) 1).putShort((short) vertical);
             }
             return addProjectionRecord(las, 34735, keys.array(), false);
         }

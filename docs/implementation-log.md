@@ -2384,3 +2384,23 @@ Die Kacheln werden jetzt je Achse auf ein Vielfaches von 16 bis maximal 256
 begrenzt. Nach Wiederholung der Prüfungen bestanden der zweite unabhängige
 Review und das Vereinfachungsreview. Die temporäre Datei bleibt für die
 gemeinsame Veröffentlichung von DTM, Maske und Metadaten erforderlich.
+
+## R6.4 – Vertikales CRS und Bandeinheiten
+
+Ausgang 3d89e13. `./gradlew clean check installDist distZip` mit den
+Offline-Optionen von R6.2 bestand mit 381 Tests. Ein Punkt des neuen
+HAG-Metadatentests lag auf dem ausgeschlossenen Südrand und wurde ins
+Raster verschoben. Die separaten Randtests blieben unverändert.
+GDAL 3.13.3 prüfte die lokale CLI mit kleinen LAS-Fixtures sowohl für
+EPSG:2056 + 5728 als auch für 2056 + 5729. Z und DTM behielten den
+Höhenbezug, HAG, Streuung allein, Intensität, Anzahl und Stützmaske
+nur das horizontale CRS. Die vier Z-Bänder min, count, stdev und p90
+hatten die Einheiten m, 1, m und m. Die Maske enthielt 1 und 2 ohne
+NoData. JUnit prüfte auch Anteile, fehlende Angaben, GeoKey 4099 und
+Fehler ohne Teilausgabe. Der erste unabhängige Review fand ein allein
+stehendes Höhendatum (4098) und eine ungeklärte vertikale WKT-Komponente
+bei Z-Streuung. Beide Fehler wurden zuerst mit roten Tests reproduziert.
+Nach der Korrektur und Wiederholung der Prüfungen blieben der zweite
+unabhängige Review und das Vereinfachungsreview
+ohne offene Befunde. Die LAS-Einheit bleibt separat erhalten, da sie
+auch ohne vertikalen EPSG-Code vorliegen kann.

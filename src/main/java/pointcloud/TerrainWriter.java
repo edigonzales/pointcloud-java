@@ -83,7 +83,8 @@ final class TerrainWriter {
             }
         }
         output.prepare(grid.originX, grid.originY, grid.resolution, grid.width, grid.height,
-                new double[][]{samples}, List.of("elevation"), nodata, grid.deflate);
+                new double[][]{samples}, List.of(output.valueBand("elevation", Dimension.Z)), true,
+                nodata, grid.deflate);
         if (support != null) {
             support.prepareSupport(grid.originX, grid.originY, grid.resolution, grid.width, grid.height,
                     supportSamples, grid.deflate);

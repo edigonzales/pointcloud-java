@@ -658,8 +658,9 @@ class HagDemTest {
         Path output = Files.createTempFile(temp, "dem-", ".tif");
         try (var source = Pipeline.openSequential(input, 2);
              var writer = new GeoTiffOutput(input, output, true, source.header(), source.data())) {
-            var names = bands.length == 1 ? List.of("elevation") : List.of("elevation", "other");
-            writer.prepare(X, Y, 1, 2, 2, bands, names, nodata, true);
+            var elevation = writer.valueBand("elevation", Dimension.Z);
+            var names = bands.length == 1 ? List.of(elevation) : List.of(elevation, writer.valueBand("other", Dimension.Z));
+            writer.prepare(X, Y, 1, 2, 2, bands, names, true, nodata, true);
             writer.finish();
         }
         return output;
