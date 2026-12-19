@@ -1,5 +1,7 @@
 package pointcloud;
 
+import ch.so.agi.raster.RasterReader;
+
 import org.geotools.api.metadata.spatial.PixelOrientation;
 import org.geotools.gce.geotiff.GeoTiffReader;
 import org.geotools.referencing.CRS;
@@ -34,6 +36,29 @@ class GroundGridTest {
     private static final String HAG_PERCENTILES = ",\"output_type\":\"count,p50,p90\",\"dimension\":\"HeightAboveGround\"";
 
     @TempDir Path temp;
+
+    @Test
+    void limitsPaddingOfUncompressedSingleRowTiles() throws Exception {
+        var target = temp.resolve("row.tif");
+        Pipeline.parse(new StringReader(config(fixture(3), target, "", 2048, 1))).run(2, false);
+        // TIFF tile height rounds up to 16 rows. Allow space for the directory and metadata.
+        assertTrue(Files.size(target) < 2048 * 16 * 4 * Double.BYTES + 8192);
+        try (var reader = RasterReader.open(target)) {
+            assertArrayEquals(new double[]{701, 705, 703, 2}, reader.readBands(0, 0, 1, 1).doubles());
+        }
+    }
+
+    @Test
+    void interleavesPartialTilesOnBothSidesOfTheTileBoundary() throws Exception {
+        Path input = fixture(3, new int[][]{{1020, 4, 2}, {1024, 4, 4}, {1020, 0, 6},
+                {1024, 0, 8}, {1024, 0, 10}});
+        Path target = temp.resolve("tile-edges.tif");
+        Pipeline.parse(new StringReader(config(input, target, "", 257, 257))).run(2, false);
+        try (var reader = RasterReader.open(target)) {
+            assertArrayEquals(new double[]{701, 701, 701, 1, 702, 702, 702, 1,
+                    703, 703, 703, 1, 704, 705, 704.5, 2}, reader.readBands(255, 255, 2, 2).doubles());
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(ints = {3, 8})

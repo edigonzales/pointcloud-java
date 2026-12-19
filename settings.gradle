@@ -36,7 +36,10 @@ dependencyResolutionManagement {
                     mavenContent { snapshotsOnly() }
                 }
             }
-            filter { includeModule 'ch.so.agi', 'crs-java' }
+            filter {
+                includeModule 'ch.so.agi', 'crs-java'
+                includeModule 'ch.so.agi', 'raster-java'
+            }
         }
         mavenCentral()
         maven { url = uri('https://repo.osgeo.org/repository/release/') }

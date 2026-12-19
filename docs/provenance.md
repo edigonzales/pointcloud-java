@@ -90,6 +90,18 @@ und verwendet eigene exakte geometrische Prädikate.
 Die Distribution enthält den Lizenztext unter `licenses/delaunator/`.
 [Delaunator 5.0.1 und ISC-Lizenz](https://github.com/mapbox/delaunator/tree/v5.0.1)
 
+## Raster und Koordinatensysteme
+
+[Raster Java](https://github.com/edigonzales/raster-java) und
+[CRS Java](https://github.com/edigonzales/crs-java) stehen unter MIT.
+Beide JARs enthalten den Lizenztext. Der CRS-Katalog aus dem EPSG
+Geodetic Parameter Dataset 12.029 enthält die Hinweise zum Eigentümer
+IOGP und zu den [Nutzungsbedingungen](https://epsg.org/terms-of-use.html).
+Raster Java verwendet `io.airlift:aircompressor:2.0.3` für ZSTD.
+[Lizenz](../licenses/aircompressor/LICENSE.txt) und
+[Notices](../licenses/aircompressor/NOTICE.md) stammen aus der
+Raster-Distribution 807d65b und liegen auch dem Pointcloud-ZIP bei.
+
 ## Realdaten
 
 Die Solothurner Kacheln stammen vom Amt für Geoinformation des Kantons.

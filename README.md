@@ -26,13 +26,14 @@ Record length: 40
 Der Standardbuild verwendet den Gradle-Wrapper und Groovy DSL. Er benötigt
 keine nativen LiDAR-Bibliotheken, Spezialhardware oder Realdaten.
 
-Für die CRS-Prüfung verwendet PointCloud Java
-[CRS Java](https://github.com/edigonzales/crs-java) 0.1.0-SNAPSHOT.
+Für Koordinatensysteme und Raster verwendet PointCloud Java
+[CRS Java](https://github.com/edigonzales/crs-java) und
+[Raster Java](https://github.com/edigonzales/raster-java) in Version 0.1.0-SNAPSHOT.
 Für die lokalen Integrationstests vor der SOGEO-Publikation setze
 `ORG_GRADLE_PROJECT_sogeoSnapshotsUrl` auf ein separates Maven-Verzeichnis.
-Publiziere die Bibliothek dorthin mit
+Publiziere zuerst CRS Java, dann Raster Java aus dem jeweiligen Projekt mit
 `./gradlew publishToMavenLocal -Dmaven.repo.local="$ORG_GRADLE_PROJECT_sogeoSnapshotsUrl"`.
-Ohne diese Angabe bezieht Gradle die Bibliothek aus dem
+Ohne diese Angabe bezieht Gradle die Bibliotheken aus dem
 [SOGEO-Snapshot-Repository](https://jars.sogeo.services/snapshots/).
 Für die übrigen Abhängigkeiten und Plugins nutzt Gradle mit den Properties
 `sogeoMirrorUsername` und `sogeoMirrorPassword` zuerst den SOGEO-Mirror.

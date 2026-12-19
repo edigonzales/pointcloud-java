@@ -1,43 +1,29 @@
 package pointcloud;
 
 import ch.so.agi.crs.CrsCatalog;
+import ch.so.agi.crs.GeoKeys;
+import ch.so.agi.raster.RasterGrid;
+import ch.so.agi.raster.RasterMetadata;
+import ch.so.agi.raster.RasterSamples;
+import ch.so.agi.raster.RasterWriter;
+import ch.so.agi.raster.SampleType;
+import ch.so.agi.raster.TiffCompression;
 
-import it.geosolutions.imageio.plugins.tiff.BaselineTIFFTagSet;
-import it.geosolutions.imageio.plugins.tiff.TIFFDirectory;
-import it.geosolutions.imageio.plugins.tiff.TIFFField;
-import it.geosolutions.imageio.plugins.tiff.TIFFTag;
-import it.geosolutions.imageioimpl.plugins.tiff.TIFFImageWriterSpi;
-import org.eclipse.imagen.NotAColorSpace;
-import org.geotools.coverage.grid.io.imageio.geotiff.GeoTiffConstants;
-import org.geotools.coverage.grid.io.imageio.geotiff.GeoTiffIIOMetadataEncoder;
-import org.geotools.gce.geotiff.GeoTiffWriter;
-
-import javax.imageio.IIOImage;
-import javax.imageio.ImageTypeSpecifier;
-import javax.imageio.ImageWriteParam;
-import javax.imageio.stream.FileImageOutputStream;
-import java.awt.Transparency;
-import java.awt.image.BandedSampleModel;
-import java.awt.image.BufferedImage;
-import java.awt.image.ComponentColorModel;
-import java.awt.image.DataBuffer;
-import java.awt.image.DataBufferByte;
-import java.awt.image.DataBufferDouble;
-import java.awt.image.Raster;
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.nio.ByteOrder;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
 
 final class GeoTiffOutput implements AutoCloseable {
     static final double NODATA = -9999;
     static final int MAX_CELLS = 1_000_000;
-    private static final int PENDING_EXTRA_SAMPLES = BaselineTIFFTagSet.TAG_EXTRA_SAMPLES - 1;
 
     private final Path input;
     private final Path target;
@@ -82,30 +68,64 @@ final class GeoTiffOutput implements AutoCloseable {
 
     void prepare(double originX, double originY, double resolution, int width, int height,
                  double[][] bands, List<String> names, double nodata, boolean deflate) throws IOException {
-        var sampleModel = new BandedSampleModel(DataBuffer.TYPE_DOUBLE, width, height, bands.length);
-        var data = new DataBufferDouble(bands, width * height);
-        var raster = Raster.createWritableRaster(sampleModel, data, null);
-        var colors = new ComponentColorModel(new NotAColorSpace(bands.length), false, false,
-                Transparency.OPAQUE, DataBuffer.TYPE_DOUBLE);
-        prepareImage(originX, originY, resolution, new BufferedImage(colors, raster, false, null),
-                names, nodata, deflate);
+        var grid = grid(originX, originY, resolution, width, height);
+        var metadata = RasterMetadata.numeric(grid, SampleType.Float64,
+                Double.isNaN(nodata) ? OptionalDouble.empty() : OptionalDouble.of(nodata),
+                names.stream().map(GeoTiffOutput::band).toList());
+        stage(metadata, deflate, (x, y, w, h) -> {
+            var tile = new RasterSamples(SampleType.Float64, w * h * bands.length);
+            double[] values = tile.doubles();
+            int index = 0;
+            for (int row = y; row < y + h; row++) {
+                int start = row * width + x;
+                for (int cell = start; cell < start + w; cell++) {
+                    for (double[] band : bands) values[index++] = band[cell];
+                }
+            }
+            return tile;
+        });
     }
 
     void prepareSupport(double originX, double originY, double resolution, int width, int height,
                         byte[] samples, boolean deflate) throws IOException {
-        var data = new DataBufferByte(samples, samples.length);
-        var raster = Raster.createInterleavedRaster(data, width, height, width, 1, new int[]{0}, null);
-        var gray = ImageTypeSpecifier.createFromBufferedImageType(BufferedImage.TYPE_BYTE_GRAY).getColorModel();
-        prepareImage(originX, originY, resolution, new BufferedImage(gray, raster, false, null),
-                List.of("support"), Double.NaN, deflate);
+        var metadata = RasterMetadata.numeric(grid(originX, originY, resolution, width, height),
+                SampleType.UInt8, OptionalDouble.empty(), List.of(band("support")));
+        stage(metadata, deflate, (x, y, w, h) -> {
+            var tile = new RasterSamples(SampleType.UInt8, w * h);
+            for (int row = 0; row < h; row++) {
+                System.arraycopy(samples, (y + row) * width + x, tile.bytes(), row * w, w);
+            }
+            return tile;
+        });
     }
 
-    private void prepareImage(double originX, double originY, double resolution, BufferedImage image,
-                              List<String> names, double nodata, boolean deflate) throws IOException {
+    private RasterGrid grid(double originX, double originY, double resolution, int width, int height)
+            throws IOException {
+        int epsg = crs.horizontal().orElseThrow().epsg();
+        var keys = isProjected() ? GeoKeys.projected(epsg, OptionalInt.empty())
+                : GeoKeys.geographic(epsg, OptionalInt.empty());
+        return RasterGrid.of(width, height, originX, originY + height * resolution, resolution, -resolution, keys);
+    }
+
+    private static RasterMetadata.BandMetadata band(String name) {
+        return new RasterMetadata.BandMetadata(Optional.of(name), OptionalDouble.empty(), OptionalDouble.empty());
+    }
+
+    private static int tileSize(int size) {
+        // TIFF pads edge tiles to their full size, even for a single row or column.
+        return Math.min(256, Math.ceilDiv(size, 16) * 16);
+    }
+
+    // The pipeline publishes this file only after it has also prepared the other outputs.
+    private void stage(RasterMetadata metadata, boolean deflate, RasterWriter.Tiles tiles) throws IOException {
         checkInterrupted();
         Files.createDirectories(target.getParent());
         temporary = Files.createTempFile(target.getParent(), ".pointcloud-", ".tif.part");
-        write(temporary, crs, originX, originY, resolution, image, names, nodata, deflate);
+        var options = new RasterWriter.Options(RasterWriter.Container.AUTO, false,
+                deflate ? TiffCompression.DEFLATE : TiffCompression.NONE, 1,
+                tileSize(metadata.width()), tileSize(metadata.height()),
+                RasterWriter.Overview.NEAREST, true);
+        RasterWriter.write(temporary, metadata, options, tiles);
         checkInterrupted();
     }
 
@@ -163,95 +183,6 @@ final class GeoTiffOutput implements AutoCloseable {
         if (temporary != null) {
             Files.deleteIfExists(temporary);
             temporary = null;
-        }
-    }
-
-    /** Encode a north-up raster backed by the caller's sample arrays. */
-    private static void write(Path target, CrsCatalog.Identity crs, double originX, double originY,
-                              double resolution, BufferedImage image,
-                              List<String> bandNames, double nodata, boolean deflate) throws IOException {
-        int extraSamples = image.getSampleModel().getNumBands() - 1;
-        var encoder = new GeoTiffIIOMetadataEncoder();
-        var horizontal = crs.horizontal().orElseThrow();
-        boolean projected = horizontal.kind() == CrsCatalog.Kind.PROJECTED;
-        encoder.addGeoShortParam(GeoTiffConstants.GTModelTypeGeoKey, projected ? 1 : 2);
-        encoder.addGeoShortParam(projected ? 3072 : 2048, horizontal.epsg());
-        encoder.addGeoShortParam(GeoTiffConstants.GTRasterTypeGeoKey, GeoTiffConstants.RasterPixelIsArea);
-        encoder.setModelPixelScale(resolution, resolution);
-        encoder.setModelTiePoint(0, 0, originX, originY + image.getHeight() * resolution);
-        if (!Double.isNaN(nodata)) {
-            encoder.setNoData(nodata);
-        }
-
-        // The GeoTools metadata plus explicit numeric extra-sample tags follow Hop's GeoTiffOutput.
-        var writer = new TIFFImageWriterSpi().createWriterInstance();
-        try (var stream = new FileImageOutputStream(target.toFile())) {
-            var params = writer.getDefaultWriteParam();
-            if (deflate) {
-                params.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
-                params.setCompressionType("Deflate");
-            }
-            var metadata = GeoTiffWriter.createGeoTiffIIOMetadata(
-                    writer, ImageTypeSpecifier.createFromRenderedImage(image), encoder, params);
-            var directory = TIFFDirectory.createFromMetadata(metadata);
-            var tags = BaselineTIFFTagSet.getInstance();
-            // The first band is grayscale and the rest are independent numeric samples.
-            directory.addTIFFField(new TIFFField(tags.getTag(BaselineTIFFTagSet.TAG_PHOTOMETRIC_INTERPRETATION),
-                    BaselineTIFFTagSet.PHOTOMETRIC_INTERPRETATION_BLACK_IS_ZERO));
-            // The TIFF writer drops ExtraSamples for opaque images. Reserve the adjacent tag
-            // while writing so declaring the numeric bands preserves IFD order.
-            if (extraSamples > 0) {
-                var pending = new TIFFTag("PendingExtraSamples", PENDING_EXTRA_SAMPLES, 1 << TIFFTag.TIFF_SHORT);
-                directory.addTIFFField(new TIFFField(pending, TIFFTag.TIFF_SHORT, extraSamples,
-                        new char[extraSamples]));
-            }
-            directory.addTIFFField(new TIFFField(new TIFFTag("GDAL_METADATA", 42112, 1 << TIFFTag.TIFF_ASCII),
-                    TIFFTag.TIFF_ASCII, 1, new String[]{bandDescriptions(bandNames)}));
-            writer.setOutput(stream);
-            writer.write(null, new IIOImage(image, null, directory.getAsMetadata()), params);
-        } finally {
-            writer.dispose();
-        }
-        if (extraSamples > 0) {
-            declareExtraSamples(target, extraSamples);
-        }
-    }
-
-    private static String bandDescriptions(List<String> names) {
-        var xml = new StringBuilder("<GDALMetadata>\n");
-        for (int i = 0; i < names.size(); i++) {
-            xml.append("  <Item name=\"DESCRIPTION\" sample=\"").append(i).append("\" role=\"description\">")
-                    .append(names.get(i)).append("</Item>\n");
-        }
-        return xml.append("</GDALMetadata>\n").toString();
-    }
-
-    private static void declareExtraSamples(Path target, int count) throws IOException {
-        try (var stream = new FileImageOutputStream(target.toFile())) {
-            int byteOrder = stream.readUnsignedShort();
-            if (byteOrder != 0x4949 && byteOrder != 0x4d4d) {
-                throw new IOException("Invalid GeoTIFF byte order");
-            }
-            stream.setByteOrder(byteOrder == 0x4949 ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
-            if (stream.readUnsignedShort() != 42) {
-                throw new IOException("Expected classic TIFF for the bounded raster");
-            }
-            long ifdOffset = stream.readUnsignedInt();
-            stream.seek(ifdOffset);
-            int entries = stream.readUnsignedShort();
-            for (int i = 0; i < entries; i++) {
-                long position = ifdOffset + 2 + i * 12L;
-                stream.seek(position);
-                if (stream.readUnsignedShort() == PENDING_EXTRA_SAMPLES) {
-                    if (stream.readUnsignedShort() != TIFFTag.TIFF_SHORT || stream.readUnsignedInt() != count) {
-                        throw new IOException("Unexpected GeoTIFF numeric sample tag");
-                    }
-                    stream.seek(position);
-                    stream.writeShort(BaselineTIFFTagSet.TAG_EXTRA_SAMPLES);
-                    return;
-                }
-            }
-            throw new IOException("Missing GeoTIFF numeric sample tag");
         }
     }
 }

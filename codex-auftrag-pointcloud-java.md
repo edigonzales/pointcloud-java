@@ -318,7 +318,7 @@ Relative Dateipfade werden wie beim Referenzlauf relativ zum Arbeitsverzeichnis 
 
 Die Rastererweiterung verarbeitet höchstens eine Million Zellen. Das Gitter
 verwendet die skalierten XY-Koordinaten und das horizontale CRS der LAS-Eingabe.
-CRS Java prüft die LAS-Definition. GeoTools schreibt das GeoTIFF in der normalen
+CRS Java prüft die LAS-Definition. Raster Java schreibt das GeoTIFF in der normalen
 JVM-Distribution. GDAL und PDAL sind Referenzwerkzeuge für die Abnahme.
 Die [Pipeline-Dokumentation](docs/architecture.md#pipelines) führt die
 Rasteroptionen, Zellgrenzen und NoData-Werte auf.

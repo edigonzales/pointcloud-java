@@ -2364,3 +2364,23 @@ Der unabhängige Review bestätigte zusätzlich WKT2, gemischte VLRs und
 EVLRs sowie unveränderte LAS-Projektionsdaten. Nach Präzisierung der
 Dokumentation erneuter Review und Vereinfachungsreview ohne offene
 Befunde. Der verbliebene GeoTools-Vergleich des DEM entfällt in R6.5.
+
+## R6.3 – Rasterausgabe
+
+Ab 07116ed mit Raster Java 807d65b und CRS Java 5b19648 aus der lokalen
+Maven-Ablage. Mit den Offline-Optionen von R6.2 bestand
+`./gradlew clean check installDist distZip` einschliesslich 368 Tests.
+`python3 tools/check-ground-grid.py "$PDAL" --release` verglich je 40’000
+Zellen für vier Varianten. Maximaler absoluter Fehler 4,55 · 10⁻¹³ für Z
+und 5,09 · 10⁻¹¹ für Intensität. `python3 tools/check-dtm.py "$PDAL"
+--support-mask` prüfte Stadt und Wald mit und ohne Kantenlimit, einschliesslich
+der Codes 0/1/2 und der nächsten Stützpunkte. Keine abweichenden Gültigkeitsmasken.
+Vier bzw. zwei abweichende Interpolationen liessen sich aus den beteiligten
+Dreiecken reproduzieren (maximal 0,00301 bzw. 0,01639 m).
+
+Der unabhängige Review zeigte bei unkomprimierten einzeiligen Rastern
+256-fache Randfüllung. Der neue 2048×1-Test schlug vor der Korrektur fehl.
+Die Kacheln werden jetzt je Achse auf ein Vielfaches von 16 bis maximal 256
+begrenzt. Nach Wiederholung der Prüfungen bestanden der zweite unabhängige
+Review und das Vereinfachungsreview. Die temporäre Datei bleibt für die
+gemeinsame Veröffentlichung von DTM, Maske und Metadaten erforderlich.

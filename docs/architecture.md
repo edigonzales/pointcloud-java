@@ -390,14 +390,14 @@ ungleich 0 sein. Eine Übereinstimmung mit einem gültigen Mess- oder Füllwert
 führt vor der Veröffentlichung zu einem Fehler.
 
 CRS Java identifiziert die horizontale Definition aus dem LAS-WKT oder
-den GeoKeys. Die Ausgabe verwendet `PixelIsArea` und die unveränderten
+den GeoKeys. Raster Java schreibt gekachelte GeoTIFFs mit `PixelIsArea` und die unveränderten
 XY-Koordinaten der Eingabe. Ein ungeklärtes horizontales CRS ist ein Stagefehler.
 
 `pointsSelected` zählt alle Punkte nach dem letzten Filter.
 `pointsBinned` zählt die davon ins Gitter gefallenen Punkte.
 `pointsWritten` bleibt bei einer Rasterausgabe 0. Die CLI veröffentlicht
-das GeoTIFF nach verifiziertem Dateiende. Zur JVM-Distribution gehören
-GeoTools und die [zugehörigen Lizenzhinweise](../licenses/geotools/NOTICE.md).
+das GeoTIFF nach verifiziertem Dateiende. Für DEM-Abfragen enthält die
+JVM-Distribution noch GeoTools und die [Lizenzhinweise](../licenses/geotools/NOTICE.md).
 
 Das [Solothurner Kronenhöhenmodell](../examples/chm-solothurn-forest.json)
 rastert ausgewählte Vegetationspunkte ab 5 m Höhe über Grund.
