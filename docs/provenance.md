@@ -136,7 +136,7 @@ PDAL-Datenbestand. Die Dateien für die lokale Abnahme liegen im ignorierten Cac
 · [COPC-Beispieldaten](https://copc.io/#example-data)
 · [Lizenz der PDAL-Beispieldaten (CC BY 4.0)](https://github.com/PDAL/data/blob/main/LICENSE)
 
-Die HAG-Abnahme verwendet das Terrainmodell der kantonalen Befliegung
+Die HAG-Abnahme verwendet standardmässig das Terrainmodell der kantonalen Befliegung
 2019. `tools/check-hag-dem.py` liest nur die benötigten Ausschnitte
 per HTTP-Range über GDAL und mittelt das 25-cm-Raster auf 1 m.
 Die unkomprimierten Float64-GeoTIFFs enthalten je 252'004 gültige
@@ -167,6 +167,26 @@ SHA-256-Werte und die 1-cm-Skalen. Der gelieferte Polygonvergleich
 | [2610-1232](https://data.geo.admin.ch/ch.swisstopo.swisssurface3d/swisssurface3d_2023_2610-1232/swisssurface3d_2023_2610-1232_2056_5728.las.zip) | 153'492'296 | 15'058'216 |
 | [2609-1232](https://data.geo.admin.ch/ch.swisstopo.swisssurface3d/swisssurface3d_2023_2609-1232/swisssurface3d_2023_2609-1232_2056_5728.las.zip) | 199'231'346 | 18'453'702 |
 | [2611-1233](https://data.geo.admin.ch/ch.swisstopo.swisssurface3d/swisssurface3d_2023_2611-1233/swisssurface3d_2023_2611-1233_2056_5728.las.zip) | 141'050'788 | 13'871'301 |
+
+### swissALTI3D 2019
+
+Quelle für die alternative HAG-Abnahme ist das Bundesamt für Landestopografie
+swisstopo, [swissALTI3D](https://data.geo.admin.ch/browser/index.html#/collections/ch.swisstopo.swissalti3d).
+Am 19. Dezember 2026 über HTTP-Range aus neun COGs bezogen. Die
+[Datei für Riedholz](https://data.geo.admin.ch/ch.swisstopo.swissalti3d/swissalti3d_2019_2610-1232/swissalti3d_2019_2610-1232_0.5_2056_5728.tif)
+zeigt das Namensschema. Der Dateiname bezeichnet LV95/LN02. Bei dieser
+Datei ist nur EPSG:2056 als CRS in den GeoKeys verifiziert.
+
+GDAL 3.13.3 liest die Ausschnitte in 0,5 m Originalauflösung und mittelt
+erst danach vier benachbarte Werte in Float64 auf 1 m. So verfälschen
+vorberechnete Übersichten das Ergebnis nicht. Die Gitter entsprechen den
+kantonalen Vergleichsflächen. Die beiden Modelle haben separate Sollwerte.
+
+| Ausschnitt | Kilometerkacheln | Bytes lokal | SHA-256 des abgeleiteten TIFFs |
+| --- | --- | ---: | --- |
+| Stadt | 2606–2607 × 1228–1229 | 2’017’910 | `5c943477ffc8314895f553fbe6040544b88475763a91f2839c3546abad51b487` |
+| Wald | 2593–2594 × 1227–1228 | 2’017’910 | `bb98f5c321878b7ae9f4efe504ed2758a0d33a2be83d71c45ac0437240fce687` |
+| Riedholz | 2610 × 1232 | 327’050 | `9046fcee8d4b6a98f4805baf99736e0e952e1861e6a828f9bdb279e2d8ee7ad2` |
 
 ## Kleine Fixtures
 

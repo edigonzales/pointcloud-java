@@ -2444,3 +2444,99 @@ wiederholt. Der zweite unabhängige Review bestätigte für LN02 und LHN95
 je 489,985 m HAG bei LAS-Z 699,985 m. Keine offenen Befunde nach dem
 Vereinfachungsreview. Gitter und CRS-Vergleich kommen direkt aus den
 Bibliotheken, die frühere parallele Geometrie- und WKT-Logik entfällt.
+
+## R6.6 – Gemeinsame Abnahme mit lokalen Snapshots und swissALTI3D
+
+Geprüfter Stand am 19. Dezember 2026 auf macOS ARM64. CRS Java `5b19648`
+und Raster Java `807d65b` als `0.1.0-SNAPSHOT` in einer isolierten
+Maven-Ablage, Pointcloud `6644c15`. Referenzen waren PDAL 2.10.2 und
+GDAL 3.13.3. Die 8 JVM- und 8 Native-Tests von CRS Java sowie die 82 JVM-
+und 82 Native-Tests von Raster Java, der vollständige GDAL-Lauf und die
+387 Pointcloud-Tests gelten für diese unveränderten Produktstände.
+
+Das entpackte Pointcloud-ZIP enthielt die beiden JARs bytegleich zur
+Ablage. Die HAG-Pipeline las die ZSTD-COGs mit Höhe und Anzahl aus dem
+externen Java-21-Projekt und seinem Native Binary. Für fünf LAS-Punkte
+waren Minimum und Maximum 94,75 und 293,75 m. EPSG:5728 und fehlende
+vertikale LAS-Angabe funktionierten. EPSG:5729, das dimensionslose
+Zählband als DEM und ein NoData-Treffer führten zu den erwarteten Fehlern.
+
+`./gradlew downloadTestData -Ptile=2019-riedholz` ergänzte Stadt und Wald
+um 30’303’122 Bytes nach Entfernen der lokalen 2014-Kopie aus dem Worktree.
+Die ursprüngliche Datei blieb erhalten. Die drei LAZ-Dateien im Worktree
+belegen zusammen 165’667’253 Bytes. Für Riedholz erzeugten PDAL und GDAL
+wie in R6.5 ein eigenes DEM auf dem Gitter der Referenzwerkzeuge.
+
+- `python3 tools/check-ground-grid.py "$PDAL"` mit und ohne `--release`
+  verglich sieben Varianten mit je 40’000 Zellen. `check-dtm.py "$PDAL"
+  --support-mask` bestätigte die Werte und die erklärten vier bzw. zwei
+  abweichenden Interpolationen aus R6.3. Keine abweichenden Gültigkeitsmasken.
+- `check-hag-dem.py "$PDAL" --lv95-wkt --dem-dir …` prüfte die drei
+  zusätzlichen LAS-1.4-Punkte auf dem aus Bodenpunkten abgeleiteten
+  Stadt-DEM. Maximale HAG-Abweichung 0 m.
+- `python3 tools/check-raster-percentiles.py "$PDAL" --dem-dir …` verglich
+  LAZ und ausgeschnittenes LAS. Alle 40’000 Zählwerte und NoData-Masken
+  stimmen überein. Maximaler absoluter Fehler bei p50 0 m, bei p90
+  3,55 · 10⁻¹⁵ m.
+- `python3 tools/check-height-thresholds.py "$PDAL" --stress --dem-dir …`
+  bestand für eine Million Zellen und 13 Bänder mit 512 MiB Heap.
+  Separater Zellvergleich mit den PDAL-Zählrastern und GDAL für 599’763
+  Echos und 244 leere Zellen. Alle 40’000 Zellen stimmten exakt, einschliesslich
+  der Anteile für 313’001, 307’748 und 281’621 Echos über 0,5, 2 und 5 m.
+- Separater Vergleich der LAS-Extra-Bytes mit PDAL auf dem Stadt-DEM aus
+  R6.5. Die 3’536’011 ausgewählten Records und die Deskriptoren bestanden
+  den Vergleich, maximaler Float64-HAG-Fehler 0 m. Die festen Sollzahlen
+  für das amtliche DTM in den Abnahmeskripten blieben unverändert.
+- [Messreihe gegen GeoTools](experiments.md#r66--wechsel-von-geotools-zu-raster-java)
+  mit `/usr/bin/time -lp` und separaten JFR-Läufen für `HagDem.load`.
+
+### Referenzwechsel auf swissALTI3D
+
+Der kantonale Server meldete bei HEAD HTTP 200, bei Range-Anfragen
+wiederholt HTTP 403. Ein vollständiger Bezug von 24’654’269’155 Bytes
+überschreitet das Datenbudget. Auf Benutzerwunsch erfolgte die Abnahme
+mit den [COGs von swisstopo](provenance.md#swissalti3d-2019). Die bisherigen
+Sollwerte für das kantonale DTM wurden bei dieser Abnahme nicht verifiziert.
+Der erste unabhängige Review der Messreihe führte zu präziseren Angaben
+zu Blockgrössen und Messaufrufen. Der erneute GDAL-Abgleich der acht
+Raster und der Probelauf des Messaufrufs bestätigten die Zwischenbilanz.
+
+Ein Vorversuch mit direkter Verkleinerung des GDAL-Mosaiks wich in
+Riedholz um bis zu 0,39032 m vom Mittel der Originalzellen ab. Nach
+getrenntem Lesen und Mitteln ist die maximale Differenz in allen drei
+Fenstern 0 m. Das Native Binary von Raster Java las die Kachel 2610-1232
+direkt per HTTPS. Der mit `clip --bounds 2610109,1232539,2610311,1232741
+--cog --compression deflate --tile 128,128` erzeugte Ausschnitt mit
+404 × 404 Zellen stimmte exakt mit dem GDAL-Fenster überein. Für diesen
+0,5-m-COG als lokales DEM stimmten alle 40’000 Zellen des Anteilsrasters
+zwischen Pointcloud und PDAL überein.
+
+Die [Referenzbefehle](../README.md) mit `--swissalti3d --dem-dir .cache`
+liefen ab leerem swisstopo-Cache. PDAL ermittelte die neuen Referenzzahlen
+vor der Aufnahme in die Skripte. Der bisherige Solothurn-Standard bleibt
+getrennt und unverändert.
+
+- Stadt und Wald mit 1-m-DEM ergaben 3’466’291 bzw. 10’266’547 ausgewählte
+  Records ohne Differenz zu PDAL. Ein und vier Java-Worker lieferten
+  bytegleiche Ergebnisse. `--las-extra-bytes` und `--lv95-wkt` ergaben
+  maximal 0 m HAG-Fehler.
+- In Riedholz überschritten 313’427, 305’350 und 278’245 von 599’763
+  Echos die Grenzen 0,5, 2 und 5 m. Alle 40’000 Zellen einschliesslich
+  der 244 leeren Zellen stimmten exakt überein. Bei p50 und p90 waren
+  die maximalen Differenzen 0 und 3,55 · 10⁻¹⁵ m. Auch `--stress` mit
+  einer Million Zellen und 13 Bändern unter `-Xmx512m` bestand.
+
+Der erneute Build `./gradlew clean check installDist distZip` bestand mit
+387 Tests. Alle Dateien im ZIP entsprachen der zuvor geprüften Distribution.
+`python3 -m py_compile` und `--help` für die vier betroffenen Skripte
+bestanden. Der Test mit einem gezielt vertauschten Cache-Fenster brach
+wie erwartet ab. Der Solothurn-Pfad wurde mit der lokalen LV95-Fixture
+geprüft. Ein kompletter TIN-Vergleich mit dem kantonalen DTM war wegen
+HTTP 403 nicht möglich.
+
+Unabhängiger Review und anschliessender Vereinfachungsreview ohne offene
+Befunde für die gewählte swisstopo-Referenz. Alle drei DEMs stimmten
+byteweise mit den unabhängig vorbereiteten Fenstern überein. Die
+Aufbereitung ist in den bestehenden Referenzwerkzeugen gebündelt.
+R6.6 ist mit swissALTI3D lokal abgenommen. Externe CI, Merge und
+Publikation sind separat.

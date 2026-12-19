@@ -29,6 +29,7 @@ NODATA = -9999
 POINTS_BINNED = 599_763
 EMPTY_CELLS = 244
 NUMERATORS = (312_528, 306_984, 280_460)
+SWISSALTI3D_NUMERATORS = (313_427, 305_350, 278_245)
 ROUNDS = 8
 JAVA_ENV = dict(os.environ, JAVA_OPTS="-Xmx512m")
 
@@ -128,7 +129,7 @@ def verify_samples(actual, expected, names, path):
                     raise RuntimeError(f"{path}: {name} at row {row}, column {column}: {observed} != {reference}")
 
 
-def verify_pdal_counts(args, pdal):
+def verify_pdal_counts(args, pdal, expected_counts):
     counts = []
     for raster in pdal.count_rasters:
         inspect(args, raster, ("count",))
@@ -138,7 +139,7 @@ def verify_pdal_counts(args, pdal):
     denominator, *numerators = counts
     require(sum(denominator) == POINTS_BINNED and denominator.count(0) == EMPTY_CELLS,
             "Unexpected Riedholz point count or coverage")
-    require(tuple(map(sum, numerators)) == NUMERATORS
+    require(tuple(map(sum, numerators)) == expected_counts
             and all(n >= a >= b >= c for n, a, b, c in zip(*counts)), "Unexpected Riedholz threshold counts")
     return (denominator, *(tuple(a / n if n else NODATA for a, n in zip(band, denominator)) for band in numerators))
 
@@ -160,11 +161,12 @@ def acceptance(args, work, stages):
     require(filecmp.cmp(serial.target, parallel.target, shallow=False)
             and serial.metadata.read_bytes() == parallel.metadata.read_bytes(),
             "Java GeoTIFF or metadata differs between one and four workers")
-    expected = verify_pdal_counts(args, pdal)
+    expected_counts = SWISSALTI3D_NUMERATORS if args.swissalti3d else NUMERATORS
+    expected = verify_pdal_counts(args, pdal, expected_counts)
     for output in (serial, pdal):
         verify_samples(values(args, output.target, names), expected, names, output.target)
     print(f"{AREA.name}: Java 1/4 GeoTIFF and metadata are byte-identical. All 40,000 cells agree exactly with "
-          f"PDAL 2.10.2: {POINTS_BINNED:,} echoes, {EMPTY_CELLS} empty cells, above thresholds {NUMERATORS}.",
+          f"PDAL 2.10.2: {POINTS_BINNED:,} echoes, {EMPTY_CELLS} empty cells, above thresholds {expected_counts}.",
           flush=True)
     return expected, serial.metadata.read_bytes()
 
@@ -253,7 +255,7 @@ def main():
     parser.add_argument("--cli", type=Path, default=Path("build/install/pointcloud/bin/pointcloud"))
     parser.add_argument("--gdal", type=Path, help="GDAL tool directory (default: alongside PDAL)")
     parser.add_argument("--data", type=Path, default=Path(".cache/test-data"))
-    parser.add_argument("--dem-dir", type=Path, default=Path(".cache/height-thresholds/dem"))
+    HAG["add_dem_options"](parser, ".cache/height-thresholds/dem")
     parser.add_argument("--work", type=Path, default=Path(".cache/height-thresholds"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--benchmark-csv", type=Path, help="also run the paired macOS timing comparison")

@@ -270,6 +270,25 @@ python3 tools/check-ground-grid.py /pfad/zu/pdal --release
 python3 tools/check-dtm.py /pfad/zu/pdal
 ```
 
+Für den HAG-Vergleich lassen sich die
+[swissALTI3D-COGs von 2019](docs/provenance.md#swissalti3d-2019) verwenden.
+Die Vergleichsskripte holen nur die benötigten Bereiche. GDAL erzeugt
+daraus lokale DEMs im Unterverzeichnis `swissalti3d-2019` von `--dem-dir`.
+Ohne `--swissalti3d` bleiben das Solothurner DTM und seine Sollwerte aktiv.
+Die Beispielpipelines behalten ihre bisherigen Pfade.
+
+```sh
+./gradlew downloadTestData
+./gradlew downloadTestData -Ptile=2019-urban
+./gradlew downloadTestData -Ptile=2019-riedholz
+pdal=$(command -v pdal)
+python3 tools/check-hag-dem.py "$pdal" --swissalti3d --dem-dir .cache
+python3 tools/check-hag-dem.py "$pdal" --swissalti3d --dem-dir .cache --las-extra-bytes
+python3 tools/check-hag-dem.py "$pdal" --swissalti3d --dem-dir .cache --lv95-wkt
+python3 tools/check-height-thresholds.py "$pdal" --swissalti3d --dem-dir .cache
+python3 tools/check-raster-percentiles.py "$pdal" --swissalti3d --dem-dir .cache
+```
+
 Der Parallelvergleich auf macOS prüft Solothurn 2014 und Autzen mit
 seriellem Java, `--laz-workers 4` und PDAL mit vier Reader-Workern.
 

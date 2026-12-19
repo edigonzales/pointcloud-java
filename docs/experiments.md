@@ -3140,3 +3140,73 @@ und bei PDAL von 3,420 auf 0,450 s zurück. Das Verhältnis der Mediane
 für vier LAZ-Worker beträgt 7,3 in Riedholz und 6,9 im Wald.
 Die Einzelmessungen einschliesslich der Java-Phasen und das Laufprotokoll
 liegen in `.cache/radius-outlier/recheck-2026-12-02/`.
+
+## R6.6 · Wechsel von GeoTools zu Raster Java
+
+Verglichen wurden die installierten JVM-CLIs von `ce88b40` (GeoTools 35.1)
+und `6644c15` (Raster Java `807d65b`, CRS Java `5b19648`). Die JVM-ZIPs
+enthalten 98 bzw. 9 JARs und messen 25’942’794 bzw. 2’513’941 Bytes.
+
+Am 19. Dezember 2026 liefen die beiden Varianten auf demselben Apple M5
+(ARM64, 24 GiB, macOS 27.0.1) mit Oracle GraalVM 25.0.4.1.1 und
+`JAVA_OPTS=-Xmx512m`. Jede Ausführung startete einen separaten JVM-Prozess.
+Die Pipelines verwendeten die Batchgrösse 32’768 und `--laz-workers 4`.
+Die Varianten wechselten nach jeder Runde die Reihenfolge. Der erste Lauf
+pro Variante ist separat ausgewiesen. Danach folgen Median und Spannweite
+von drei Läufen mit warmem Dateisystemcache. Die Wandzeit umfasst
+Prozessstart und Dateischluss. Die Prüfung der Ausgaben lag ausserhalb
+der Messzeit.
+
+Verwendet wurden `pointcloud --version` und je Pipeline
+`pointcloud pipeline <Konfiguration> --laz-workers 4 --metadata <Ergebnis>`
+mit eigenen Zielpfaden je Lauf. Für HAG erzeugte `configure` aus
+`tools/check-hag-dem.py` die Java-Konfiguration mit vier Workern und
+`select=False`. Die bestehende Funktion `measure` legt
+`time.perf_counter_ns()` um den Aufruf mit `/usr/bin/time -lp` und liest
+den maximalen Prozessspeicher in Bytes aus dessen Ausgabe. Der Messaufruf
+für die Argumentliste `command` im Projektstamm lautete
+
+```python
+import os
+import runpy
+
+grid = runpy.run_path("tools/check-ground-grid.py")
+execute, timing = grid["timing_functions"]()
+wall, user, system, rss = grid["measure"](
+    command, execute, timing, dict(os.environ, JAVA_OPTS="-Xmx512m"))
+```
+
+| Lauf | Variante | Erster Lauf in s | Median in s [Min.–Max.] | Mio. Punkte/s | Peak RSS in MiB, Median / Maximum |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `--version` | GeoTools | 0,310 | 0,072 [0,069–0,072] | – | 125,7 / 127,3 |
+| `--version` | Raster Java | 0,053 | 0,053 [0,053–0,055] | – | 101,2 / 101,5 |
+| Raster | GeoTools | 1,463 | 1,360 [1,324–1,373] | 10,71 | 259,1 / 260,9 |
+| Raster | Raster Java | 1,245 | 1,249 [1,214–1,285] | 11,66 | 243,5 / 263,3 |
+| HAG | GeoTools | 1,617 | 1,628 [1,531–1,674] | 7,35 | 266,6 / 273,5 |
+| HAG | Raster Java | 1,089 | 1,120 [1,094–1,128] | 10,68 | 211,3 / 221,0 |
+
+[Ground Grid Fill](../examples/ground-grid-fill.json) las die Waldkachel
+mit 14’566’627 Punkten. Alle Rasterwerte, Gitter, EPSG:2056, NoData und
+Pipeline-Metadaten stimmten überein. Beide Ausgaben sind unkomprimierte
+Float64-GeoTIFFs ohne Predictor. GeoTools schrieb 200 × 8 grosse Strips
+(1’280’904 Bytes), Raster Java 208 × 208 grosse Kacheln (1’385’168 Bytes).
+Die Randfüllung erhöhte hier die Dateigrösse um 8,1 %.
+
+Die HAG-Pipeline aus
+[check-hag-dem.py](../tools/check-hag-dem.py) las die Stadtkachel mit
+11’963’266 Punkten, `zero_ground=false`, Statistik über Z und HAG und
+`writers.null`. Die Metadaten waren identisch.
+
+Für diese Messung stammt das 502 × 502 grosse Float64-DEM aus der
+Stadtkachel selbst (unkomprimiert, 502 × 2 grosse Strips, 2’018’022 Bytes). PDAL 2.10.2 rasterte Punkte der Klasse 2 mit
+`writers.gdal`, `output_type=min`, `binmode=true`, Auflösung 1 m und
+`window_size=4` auf das Gitter des HAG-Skripts. GDAL 3.13.3 füllte die
+verbleibenden Lücken mit `FillNodata` ohne Glättung. Dieser Ersatz für
+das nicht abrufbare amtliche DTM dient dem Vergleich der Implementierungen.
+
+Drei weitere HAG-Läufe pro Variante zeichneten separat die Methode
+`HagDem.load` mit JFR auf. Dazu lief `measure_setup` aus
+`tools/check-hag-dem.py` für das Stadtprofil. Der Median sank von 367,3 ms (365,6–372,6)
+auf 32,9 ms (31,2–33,2). Das erklärt einen Teil des Laufzeitunterschieds
+auf dieser Maschine. Die Werte erlauben keine allgemeine Aussage zu
+anderen Rastergrössen, Kompressionen oder Plattformen.

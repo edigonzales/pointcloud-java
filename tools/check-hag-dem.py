@@ -25,6 +25,7 @@ DEM_URL = "https://files.geo.so.ch/ch.so.agi.lidar_2019.dtm/aktuell/ch.so.agi.li
 ROUNDS = 8
 HAG_EXTRA = "HeightAboveGround=double"
 URBAN_HAG_SELECTION = 3_512_369
+SWISSALTI3D_URBAN_SELECTION = 3_466_291
 
 
 class Area(NamedTuple):
@@ -62,8 +63,30 @@ def validate_dem(gdal, area, target, work):
             f"{target}: DEM has nonfinite or NoData cells")
 
 
+def add_dem_options(parser, default):
+    parser.add_argument("--dem-dir", type=Path, default=Path(default))
+    parser.add_argument("--swissalti3d", action="store_true",
+                        help="use swisstopo 2019 COGs, cached in swissalti3d-2019 under --dem-dir")
+
+
+def swissalti3d_window(gdal, window, folder, env):
+    west, north, east, south = window
+    urls = []
+    for x in range(west // 1000, (east - 1) // 1000 + 1):
+        for y in range(south // 1000, (north - 1) // 1000 + 1):
+            tile = f"swissalti3d_2019_{x}-{y}"
+            urls.append(f"/vsicurl/https://data.geo.admin.ch/ch.swisstopo.swissalti3d/{tile}/{tile}_0.5_2056_5728.tif")
+    mosaic, raw = folder / "mosaic.vrt", folder / "raw.tif"
+    subprocess.run([gdal / "gdalbuildvrt", "-q", "-strict", mosaic, *urls], env=env, check=True)
+    # A single downsampling pass on the VRT can use resampled source overviews.
+    subprocess.run([gdal / "gdal_translate", "-q", "-projwin", *map(str, window), "-ovr", "NONE",
+                    "-ot", "Float64", mosaic, raw], env=env, check=True)
+    return raw
+
+
 def prepare_dem(args, area, work):
-    target = args.dem_dir / f"{area.name}.tif"
+    directory = args.dem_dir / "swissalti3d-2019" if args.swissalti3d else args.dem_dir
+    target = directory / f"{area.name}.tif"
     if target.exists():
         validate_dem(args.gdal, area, target, work)
     else:
@@ -72,9 +95,11 @@ def prepare_dem(args, area, work):
             pending = Path(folder) / target.name
             env = dict(os.environ, GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_PAM_ENABLED="NO")
             window = (area.west, area.north, area.west + area.size[0], area.north - area.size[1])
+            source = (swissalti3d_window(args.gdal, window, Path(folder), env)
+                      if args.swissalti3d else "/vsicurl/" + DEM_URL)
             subprocess.run([args.gdal / "gdal_translate", "-q", "-of", "GTiff", "-projwin",
                             *map(str, window), "-tr", "1", "1", "-r", "average", "-ovr", "NONE",
-                            "-ot", "Float64", "-co", "COMPRESS=NONE", "/vsicurl/" + DEM_URL, pending],
+                            "-ot", "Float64", "-co", "COMPRESS=NONE", source, pending],
                            env=env, check=True)
             validate_dem(args.gdal, area, pending, work)
             pending.replace(target)
@@ -192,7 +217,8 @@ def acceptance(args, area, work, source, dem):
             f"{area.name}: signed HAG range or selection threshold not exercised")
     if args.las_extra_bytes:
         require(serial_meta.read_bytes() == parallel_meta.read_bytes(), "Java metadata bytes differ")
-        require(count == URBAN_HAG_SELECTION, f"{area.name}: expected {URBAN_HAG_SELECTION} retained points")
+        expected = SWISSALTI3D_URBAN_SELECTION if args.swissalti3d else URBAN_HAG_SELECTION
+        require(count == expected, f"{area.name}: expected {expected} retained points")
         compare_hag_records(serial, pdal_las, source, count)
         check_hag_descriptor(args, source, serial, pdal_las)
     else:
@@ -376,7 +402,7 @@ def main():
     parser.add_argument("--cli", type=Path, default=Path("build/install/pointcloud/bin/pointcloud"))
     parser.add_argument("--gdal", type=Path, help="GDAL tool directory (default: alongside PDAL)")
     parser.add_argument("--data", type=Path, default=Path(".cache/test-data"))
-    parser.add_argument("--dem-dir", type=Path, default=Path(".cache/hag-dem/dem"))
+    add_dem_options(parser, ".cache/hag-dem/dem")
     parser.add_argument("--work", type=Path, default=Path(".cache/hag-dem"))
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--las-extra-bytes", action="store_true",
